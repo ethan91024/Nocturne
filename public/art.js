@@ -44,5 +44,40 @@ const Art = (() => {
     mug(x, b, c) { box(x, b - 6, 6, 6, c); px(ramp(c)[0], x + 6, b - 5, 1, 3); px('#5a3424', x + 1, b - 6, 4); },
     cabinet(x, b) { box(x, b - 30, 18, 30, '#9aa6b0'); for (let i = 0; i < 3; i++) { box(x + 2, b - 28 + i * 9, 14, 8, '#b4bfc8'); px('#5a6470', x + 7, b - 25 + i * 9, 4); } box(x + 2, b - 35, 12, 5, '#4f8f5a'); box(x + 3, b - 39, 12, 4, '#d8a03a'); },
   };
-  return { on, make, px, ell, tri, box, grad, ramp, rnd, dith, wall, floor, windowPane, curtain, shelf, plant, lamp, frame, desk, clutter };
+  // ── 上材質：把單一顏色的色塊變成有明暗、紋理和反光的表面；描邊跟著物件的顏色走 ──
+  const h2 = (a, b) => { let n = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) | 0; n = Math.imul(n ^ n >>> 13, 1274126177); return ((n ^ n >>> 16) >>> 0) / 4294967296; };
+  const smooth = (x, y) => { const a = Math.floor(x), b = Math.floor(y), u = x - a, v = y - b, s = u * u * (3 - 2 * u), t = v * v * (3 - 2 * v); return (h2(a, b) * (1 - s) + h2(a + 1, b) * s) * (1 - t) + (h2(a, b + 1) * (1 - s) + h2(a + 1, b + 1) * s) * t; };
+  const kindOf = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 510, s = mx ? (mx - mn) / mx : 0; if (l > .82) return 'paper'; if (l < .17) return 'dark'; if (r > g && g > b && s > .2 && (g - b) / (mx - mn) > .28 && (g - b) / (mx - mn) < .82 && s < .72) return 'wood'; return s < .3 ? 'metal' : 'cloth'; };
+  const GRAIN = {
+    wood: (x, y, H) => { const row = h2(y, 7), n = smooth((x + row * 40) / 9, y * .9), k = smooth(x / 13 + 3, y / 7); return (n - .5) * .2 + (h2(Math.floor((x + row * 31) / 7), y) > .86 ? -.09 : 0) + (k > .86 ? -.12 : 0); },
+    cloth: (x, y) => ((x + y) & 1 ? .025 : -.025) + (smooth(x / 6, y / 4) - .5) * .15,
+    metal: (x, y) => { const q = ((x + y * .7) % 34 + 34) % 34; return (q < 3 ? .1 : q < 5 ? .05 : 0) + (smooth(x / 11, y / 2) - .5) * .06; },
+    paper: (x, y) => (smooth(x / 5, y / 5) - .5) * .05,
+    dark: (x, y) => { const q = ((x + y) % 23 + 23) % 23; return q < 3 ? .22 : (smooth(x / 5, y / 3) - .5) * .12; },
+    plaster: (x, y) => (smooth(x / 10, y / 6) - .5) * .07 + (h2(x, y) > .93 ? -.035 : 0),
+  };
+  // 先畫在一張記憶體畫布上再上材質，讀像素才快；回傳新的一張
+  const pads = {}, craft = (w, h, ox, oy, f) => { const c = pads[w + 'x' + h] ||= make(w, h), q = c.soft ||= c.getContext('2d', { willReadFrequently: true }); q.setTransform(1, 0, 0, 1, 0, 0); q.clearRect(0, 0, w, h); q.translate(-ox, -oy); f(q); return finish(c, ox, oy); };
+  const NB = [1, 0, -1, 0, 0, 1, 0, -1], INKV = 0xff43282b, KIND = new Map();
+  function finish(c, ox = 0, oy = 0, force) {
+    const w = c.width, h = c.height, im = (c.soft || c.getContext('2d')).getImageData(0, 0, w, h), d = im.data, live = new Uint32Array(d.buffer), o = make(w, h), G = force && GRAIN[force];
+    let x0 = w, x1 = -1, y0 = h, y1 = -1; for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (live[i]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; } if (x1 < 0) return o;
+    const p = live.slice(), up = new Uint16Array(w * h), lf = new Uint16Array(w * h), dn = new Uint16Array(w * h), rt = new Uint16Array(w * h);
+    for (let y = y0; y <= y1; y++) for (let x = x0, i = y * w + x0; x <= x1; x++, i++) { if (y > y0 && p[i] === p[i - w]) up[i] = up[i - w] + 1; if (x > x0 && p[i] === p[i - 1]) lf[i] = lf[i - 1] + 1; }
+    for (let y = y1; y >= y0; y--) for (let x = x1, i = y * w + x1; x >= x0; x--, i--) { if (y < y1 && p[i] === p[i + w]) dn[i] = dn[i + w] + 1; if (x < x1 && p[i] === p[i + 1]) rt[i] = rt[i + 1] + 1; }
+    for (let y = y0; y <= y1; y++) for (let x = x0, i = y * w + x0; x <= x1; x++, i++) {
+      const v = p[i]; if (v >>> 24 !== 255) continue; const j = i * 4;
+      if (v === INKV) { // 描邊：外框留深，裡面的線染成旁邊的顏色
+        let n = 0, r = 0, g2 = 0, b = 0, out = false; for (let e = 0; e < 8; e += 2) { const X = x + NB[e], Y = y + NB[e + 1], t = X < 0 || Y < 0 || X >= w || Y >= h ? 0 : p[Y * w + X]; if (t >>> 24 < 200) out = true; else if (t !== INKV) { n++; r += t & 255; g2 += t >> 8 & 255; b += t >> 16 & 255; } }
+        if (n) { const m = out ? .3 : .62; d[j] = d[j] * (1 - m) + r / n * .42 * m; d[j + 1] = d[j + 1] * (1 - m) + g2 / n * .36 * m; d[j + 2] = d[j + 2] * (1 - m) + b / n * .46 * m; } continue; }
+      const H = up[i] + dn[i] + 1, L = lf[i] + rt[i] + 1; if (H * L < 9 || H < 2 && L < 9) continue;
+      let f = G; if (!f) { f = KIND.get(v); if (!f) KIND.set(v, f = GRAIN[kindOf(d[j], d[j + 1], d[j + 2])]); }
+      const a = Math.min(1, H / 9), u = H > 2 ? up[i] / (H - 1) - .5 : 0, z = L > 5 ? lf[i] / (L - 1) - .5 : 0;
+      let t = f(x + ox, y + oy) - u * .2 * a - z * .07; if (H > 5 && !dn[i]) t -= .07; if (H > 5 && !up[i]) t += .06; if (L > 7 && !rt[i]) t -= .06;
+      t = Math.floor(t / .05 + .5 + (BAY[(y & 3) * 4 + (x & 3)] / 16 - .47) * .7) * .05; // 分階再抖動，保持像素感
+      d[j] = Math.min(255, d[j] * (1 + t * (t > 0 ? 1.05 : 1.15))); d[j + 1] = Math.min(255, d[j + 1] * (1 + t * (t > 0 ? .95 : 1.08))); d[j + 2] = Math.min(255, d[j + 2] * (1 + t * (t > 0 ? .62 : .72)));
+    }
+    o.getContext('2d').putImageData(im, 0, 0); return o;
+  }
+  return { craft, finish, smooth, h2, on, make, px, ell, tri, box, grad, ramp, rnd, dith, wall, floor, windowPane, curtain, shelf, plant, lamp, frame, desk, clutter };
 })();
