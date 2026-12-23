@@ -117,9 +117,13 @@ const Cast = (() => {
   function seasonOf(d) { const m = d.getMonth() + 1, q = d.getDate(); let [lm, ld, leap] = [0, 0, false]; try { [lm, ld, leap] = lunar(d); } catch {} if (!leap) { if (lm === 12 && ld >= 20 || lm === 1 && ld <= 15) return 'cny'; if (lm === 5 && ld <= 5) return 'dragonboat'; if (lm === 8 && ld >= 8 && ld <= 16) return 'midautumn'; } if (m === 12 && q <= 26) return 'xmas'; if (m === 12 || m === 1 && q <= 3) return 'newyear'; if (m === 10 && q >= 13 || m === 11 && q === 1) return 'halloween'; return m <= 2 ? 'winter' : m <= 5 ? 'spring' : m <= 9 ? 'summer' : 'autumn'; }
   let force = null; try { if (typeof window !== 'undefined') force = localStorage.getItem('season'); } catch {} const season = () => WEAR[force] ? force : seasonOf(new Date());
   const cache = {};
-  function draw(sp, f = 0, blink = false, walk = false, S = season()) {
-    const key = [sp, f, +!!blink, +!!walk, S].join(); if (cache[key]) return cache[key]; const q = C[sp] || C.cat, G = pen(f, blink, walk), i = Math.max(0, KEYS.indexOf(sp)), [, hats, body, sun] = WEAR[S], hat = hats[i % hats.length], b = body[(i * 3 + (i >> 2)) % body.length];
-    q.d(G); if (BODY[b]) BODY[b](G, ...q.n); if (sun && i % 3 === 1 && !q.one && hat !== 'snorkel') shades(G, ...q.e); if (hat && sp !== 'boss') HAT[hat](G, ...q.h);
+  // 同一種的另一種毛色：把身體的顏色轉個色相，黑白灰不動
+  const turn = (h, n) => { const [r, g, b] = hex(h).map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2; if (l > .8) return h; const s = d < .02 ? 0 : d / (1 - Math.abs(2 * l - 1)), k = ((!d ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60 + n * 137) % 360, S = Math.max(.28, s), L = Math.min(.72, l * 1.15 + .05), C2 = (1 - Math.abs(2 * L - 1)) * S, X = C2 * (1 - Math.abs(k / 60 % 2 - 1)), m = L - C2 / 2; return '#' + [[C2, X, 0], [X, C2, 0], [0, C2, X], [0, X, C2], [X, 0, C2], [C2, 0, X]][Math.floor(k / 60)].map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join(''); };
+  function draw(look, f = 0, blink = false, walk = false, S = season()) {
+    const [sp, alt] = look.split('~');
+    const key = [look, f, +!!blink, +!!walk, S].join(); if (cache[key]) return cache[key]; const q = C[sp] || C.cat, G = pen(f, blink, walk), i = Math.max(0, KEYS.indexOf(sp)) + (+alt || 0) * 2, [, hats, body, sun] = WEAR[S], hat = hats[i % hats.length], b = body[(i * 3 + (i >> 2)) % body.length];
+    q.d(G); if (alt) for (const r of G.g) for (let k = 0; k < N; k++) if (r[k]) r[k] = turn(r[k], +alt);
+    if (BODY[b]) BODY[b](G, ...q.n); if (sun && i % 3 === 1 && !q.one && hat !== 'snorkel') shades(G, ...q.e); if (hat && sp !== 'boss') HAT[hat](G, ...q.h);
     const c = document.createElement('canvas'); c.width = N; c.height = H; const x = c.getContext('2d'), g = G.g; for (let y = 0; y < H; y++) for (let k = 0; k < N; k++) if (!g[y][k] && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, e]) => g[y + e]?.[k + a])) { x.fillStyle = '#17121f'; x.fillRect(k, y, 1, 1); }
     g.forEach((r, y) => r.forEach((p, k) => { if (p) { x.fillStyle = p; x.fillRect(k, y, 1, 1); } })); return cache[key] = c;
   }
