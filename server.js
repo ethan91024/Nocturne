@@ -290,7 +290,7 @@ const API = {
 };
 const readRaw = (req, max) => new Promise((ok, no) => { let n = 0; const c = []; req.on('data', d => { n += d.length; if (n > max) { no(new Error('內容太大')); req.destroy(); } else c.push(d); }).on('end', () => ok(Buffer.concat(c))).on('error', no); });
 const readBody = async (req, max) => { const b = await readRaw(req, max); try { const j = JSON.parse(b.toString('utf8') || '{}'); if (!j || typeof j !== 'object') throw 0; return j; } catch { throw new Error('格式錯誤'); } };
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
 const server = http.createServer(async (req, res) => {
   const json = (c, o) => { if (!res.headersSent) res.writeHead(c, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
   try {
@@ -310,8 +310,8 @@ const server = http.createServer(async (req, res) => {
       const f = Object.hasOwn(API, u.slice(5)) && API[u.slice(5)]; if (!f || req.method !== 'POST') return json(404, { error: '沒有這個功能' });
       await f(await readBody(req, 1e6)); changed(); return json(200, { ok: true });
     }
-    const f = { '/': 'index.html', '/app.js': 'app.js', '/office.js': 'office.js', '/art.js': 'art.js', '/cast.js': 'cast.js', '/top.js': 'top.js', '/desk.js': 'desk.js', '/style.css': 'style.css' }[u]; if (!f) return json(404, { error: 'not found' });
-    let b = fs.readFileSync(path.join(__dirname, 'public', f), 'utf8'); if (u === '/') b = b.replace('__TOKEN__', PAGE_TOKEN);
+    const f = { '/': 'index.html', '/app.js': 'app.js', '/office.js': 'office.js', '/art.js': 'art.js', '/cast.js': 'cast.js', '/top.js': 'top.js', '/desk.js': 'desk.js', '/style.css': 'style.css', '/cubic11.woff2': 'fonts/Cubic_11.woff2' }[u]; if (!f) return json(404, { error: 'not found' });
+    let b = fs.readFileSync(path.join(__dirname, 'public', f), f.endsWith('.woff2') ? null : 'utf8'); if (u === '/') b = b.replace('__TOKEN__', PAGE_TOKEN);
     res.writeHead(200, { 'content-type': TYPES[path.extname(f)] + '; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cross-origin-resource-policy': 'same-origin', 'cross-origin-opener-policy': 'same-origin' }); res.end(b);
   } catch (e) { json(400, { error: e.message }); }
 });
