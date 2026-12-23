@@ -21,7 +21,7 @@ header button{padding:4px 12px 6px;background:#2a3252d9;box-shadow:none}header b
 
 /* 版面 */
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(330px,45vw,432px)}
-#stageBox{position:relative;min-height:0;min-width:0}#stage{position:absolute;inset:0;overflow:auto;background:#1d1a2a}#office{display:block;position:absolute;left:0;top:0}#stageBox:after{content:'';position:absolute;inset:0 0 0 auto;width:28px;pointer-events:none;background:linear-gradient(90deg,transparent,#10121d99)}
+#stageBox{position:relative;min-height:0;min-width:0}#stage{position:absolute;inset:0;overflow:auto;background:#1d1a2a}#office{display:block;position:absolute;left:0;top:0}
 #zoom{position:absolute;left:14px;bottom:14px;display:flex;gap:4px;opacity:0;transition:opacity .15s}#stageBox:hover #zoom,#zoom:focus-within{opacity:1}#zoom button{padding:4px 11px 6px;background:#1b2036;box-shadow:none}
 aside{display:flex;flex-direction:column;min-height:0;background:var(--panel)}
 nav{display:flex;padding:0 8px;background:var(--night)}nav button{position:relative;flex:1;padding:11px 4px 12px;background:none;box-shadow:none;clip-path:none;color:var(--dim)}nav button:hover{background:none;color:var(--text)}nav button:active{padding:11px 4px 12px}nav [aria-selected=true]{color:var(--text);font-weight:700}nav [aria-selected=true]:after{content:'';position:absolute;left:50%;bottom:0;width:28px;height:4px;margin-left:-14px;background:var(--lamp)}
@@ -80,6 +80,6 @@ pre{max-height:300px;overflow:auto;margin:8px 0 0;padding:12px 14px;background:#
 @property --up{syntax:'<length>';inherits:false;initial-value:0px}@property --dn{syntax:'<length>';inherits:false;initial-value:0px}@keyframes up{0%{--up:0px}6%,100%{--up:36px}}@keyframes dn{0%,94%{--dn:36px}100%{--dn:0px}}
 #msgs,.tab:not(#chat),dialog:not(.wide),pre,.files{mask-image:linear-gradient(transparent,#000 var(--up),#000 calc(100% - var(--dn)),transparent);animation:up linear both,dn linear both;animation-timeline:scroll(self),scroll(self)}#decide{mask-image:linear-gradient(transparent,#000 var(--up))!important}
 @media(prefers-reduced-motion:reduce){.dots i,.track .now i{animation:none}}
-@media(max-width:640px){h1 small{display:none}main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,44fr) minmax(0,56fr)}#stageBox:after{display:none}.diff{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.files{max-height:120px}}
+@media(max-width:640px){h1 small{display:none}main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,44fr) minmax(0,56fr)}.diff{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.files{max-height:120px}}
 @media(max-height:560px),(max-width:640px) and (max-height:860px){#deskBox{display:none}}@media(max-height:520px){#chatIn{height:44px;min-height:44px}#chatForm{padding:6px 10px}nav button{padding:6px 4px 8px}}
 @media(max-width:640px){#status{visibility:hidden}header{gap:6px;padding:0 8px}header button{padding:4px 8px 6px}#win{margin-left:0}#win button{width:32px}}
