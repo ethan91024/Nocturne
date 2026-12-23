@@ -16,6 +16,7 @@ let S = blank();
 if (fs.existsSync(FILE)) { try { const o = JSON.parse(fs.readFileSync(FILE, 'utf8')); S = { ...S, ...o, settings: { ...S.settings, ...o.settings } }; } catch { fs.copyFileSync(FILE, FILE + '.broken-' + now()); } }
 const live = new Map(), logs = new Map(), approvals = new Map(), sse = new Set(), driving = new Set();
 const TERMINAL = ['done', 'cancelled'], WAIT = ['question', 'delivery'];
+for (const t of S.tasks) delete t.busy; // 上次處理到一半就關掉的，不要一直卡著
 for (const t of S.tasks) if (!TERMINAL.includes(t.stage) && !WAIT.includes(t.stage)) { t.paused = true; t.note = '辦公室上次關閉時還沒做完，按「繼續」接著做'; }
 
 let st, bt;
@@ -67,6 +68,7 @@ function tidy() { // 沒送出的留一天，送出的留 30 天；還在用的�
   for (const d of fs.readdirSync(DESK)) if (/^[0-9a-f]{8}$/.test(d) && !known.has(d)) shred({ id: d });
   for (const t of S.tasks) if (t.direct && !t.noBackup && TERMINAL.includes(t.stage) && now() - (t.doneAt || t.at) > 30 * DAY) t.noBackup = true; // 備份留 30 天
   for (const d of fs.readdirSync(BACKUP)) if (/^[0-9a-f]{8}$/.test(d) && !S.tasks.some(t => t.id === d && !t.noBackup)) try { fs.rmSync(path.join(BACKUP, d), { recursive: true, force: true }); } catch {}
+  for (const d of fs.readdirSync(COPIES)) if (/^[0-9a-f]{8}-test$/.test(d) && !S.tasks.some(t => d === t.id + '-test' && !TERMINAL.includes(t.stage) && !WAIT.includes(t.stage))) wipe(path.join(COPIES, d));
   changed();
 }
 
@@ -206,7 +208,7 @@ const STAGES = {
       schema: obj({ approved: bool, feedback: str, report: str, unsure: arr(str), manual_tests: manual }) });
     if (stopped(t)) return;
     if (!r.approved && (t.rejects = (t.rejects || 0) + 1) <= 1) { (t.feedback ||= []).push('大主管退回：' + r.feedback); t.fixRounds = 0; t.stage = 'plan'; return; }
-    Object.assign(t, { report: r.report, unsure: r.unsure, manualTests: r.manual_tests, passed: r.approved, managerNote: r.approved ? '' : r.feedback, files: c.files, add: c.add, del: c.del, warnings: c.warnings, stage: 'delivery' }); if (t.direct && !t.reportOnly) t.end = await snap.seal(t.copy, vault(t));
+    Object.assign(t, { report: r.report, unsure: r.unsure, manualTests: r.manual_tests, passed: r.approved, managerNote: r.approved ? '' : r.feedback, files: c.files, add: c.add, del: c.del, warnings: c.warnings, stage: 'delivery' }); if (t.direct && !t.reportOnly) t.end = await snap.seal(t.copy, vault(t)); wipe(path.join(COPIES, t.id + '-test'));
     say(`「${t.title}」做好了${r.approved ? '' : '，但我還有疑慮'}，請到「待你決定」看成果。${t.direct ? t.files.length ? '修改已經在專案裡，還沒提交，可以用 SourceTree 檢查。' : '' : '你同意前，正式專案不會有任何變動。'}`, t.id);
   },
 };
@@ -257,7 +259,7 @@ function chat(text, ids = []) {
       say(r.reply);
       for (const a of r.assignments) if (proj(a.project_id)) { const t = { id: id(), projectId: a.project_id, title: a.title.slice(0, 60), brief: a.brief, reportOnly: a.report_only, maxMembers: Math.max(1, a.max_members), stage: 'queued', at: now(), feedback: [], steps: [] }; const may = ids => [...new Set(ids || [])].filter(x => seen.some(f => f.id === x)); t.place = may(a.into_project); t.refs = may([...(a.file_ids || []), ...t.place]); t.copy = path.join(COPIES, t.id); S.tasks.push(t); kick(a.project_id); }
       changed();
-    } catch (e) { say('我剛剛沒辦法回覆：' + e.message.slice(0, 200)); }
+    } catch (e) { for (const c of fresh) c.seen = false; say('我剛剛沒辦法回覆：' + e.message.slice(0, 200) + '。你再傳一句，我會連同前面的一起回。'); }
   });
 }
 const LABEL = { queued: '排隊中', plan: '小組長規劃中', question: '等老闆回答', work: '組員製作中', leadReview: '小組長檢查中', managerReview: '大主管審核中', delivery: '等老闆決定', done: '已完成', cancelled: '已取消' };
@@ -281,8 +283,8 @@ const API = {
   async accept(b) { const t = need(task(b.id), '找不到任務'), p = need(proj(t.projectId), '專案已移除'); if (t.stage !== 'delivery' || t.busy) throw new Error('這個任務現在不能收下'); if (!t.files?.length) { t.stage = 'done'; t.doneAt = now(); wipe(t.copy); say(`「${t.title}」已結案，這次只有報告，沒有改任何檔案。`, t.id); return kick(p.id); } if (t.direct) { t.stage = 'done'; t.doneAt = S.partyAt = now(); wipe(path.join(COPIES, t.id + '-test')); say(`「${t.title}」結案了。修改在專案裡，還沒提交，你在 SourceTree 確認後自己提交就好。`, t.id); return kick(p.id); } t.busy = true;
     try { t.branchName = branchOf(t); await git.deliver(p.path, t.copy, t.branchName); t.stage = 'done'; t.doneAt = S.partyAt = now(); wipe(t.copy); } finally { t.busy = false; }
     say(`「${t.title}」已放進分支 ${t.branchName}，可以在 SourceTree 看到。你目前的分支和檔案沒有變動。`, t.id); kick(p.id); },
-  async restore(b) { const t = need(task(b.id), '找不到任務'); if (!t.direct || t.restored || t.busy || !(TERMINAL.includes(t.stage) || t.stage === 'delivery') || !t.base) throw new Error('這個任務現在不能還原'); if (t.noBackup || !fs.existsSync(vault(t))) throw new Error('備份已經過期刪除'); if (S.tasks.some(x => x !== t && x.projectId === t.projectId && driving.has(x.projectId) && !TERMINAL.includes(x.stage) && !WAIT.includes(x.stage))) throw new Error('這個專案有員工正在改，等他做完再還原');
-    t.busy = true; let r; try { r = await snap.restore(t.copy, vault(t), t.base, t.end); t.restored = true; if (t.stage === 'delivery') { t.stage = 'cancelled'; t.doneAt = now(); } } finally { t.busy = false; }
+  async restore(b) { const t = need(task(b.id), '找不到任務'); if (!t.direct || t.restored || t.busy || !(TERMINAL.includes(t.stage) || t.stage === 'delivery') || !t.base) throw new Error('這個任務現在不能還原'); if (t.noBackup || !fs.existsSync(vault(t))) throw new Error('備份已經過期刪除'); const other = S.tasks.find(x => x !== t && x.projectId === t.projectId && x.stage !== 'queued' && !TERMINAL.includes(x.stage) && !WAIT.includes(x.stage)); if (other) throw new Error(`「${other.title}」還沒做完，請等它做完或先取消，再還原這件`);
+    t.busy = true; let r; try { r = await snap.restore(t.copy, vault(t), t.base, t.end); t.restored = true; wipe(path.join(COPIES, t.id + '-test')); if (t.stage === 'delivery') { t.stage = 'cancelled'; t.doneAt = now(); } } finally { t.busy = false; }
     say(`「${t.title}」已還原 ${r.done.length} 個檔案到開工前。${r.kept.length ? `這幾個後來又有人改過，我沒動：${r.kept.slice(0, 8).join('、')}。` : ''}`, t.id); kick(t.projectId); },
   async merge(b) { const t = need(task(b.id), '找不到任務'), p = need(proj(t.projectId), '專案已移除'); if (t.stage !== 'done' || t.merged || t.busy || !t.branchName) throw new Error('這個任務現在不能合併'); t.busy = true; try { await git.merge(p.path, t.branchName, t.branch); t.merged = true; } finally { t.busy = false; } say(`「${t.title}」已合併到本機的 ${t.branch}，沒有推送到團隊遠端。`, t.id); },
   settings(b) { if (typeof b.gossip === 'boolean') { S.settings.gossip = b.gossip; gossip(6e4); } const ok = ['opus', 'sonnet', 'haiku', 'fable']; for (const k of ['managerModel', 'leadModel', 'memberModel']) if (ok.includes(b[k])) S.settings[k] = b[k]; for (const [k, m] of [['maxTeam', 6], ['maxRuns', 6]]) if (Number.isInteger(b[k])) S.settings[k] = Math.min(m, Math.max(1, b[k])); },

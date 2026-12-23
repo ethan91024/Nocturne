@@ -15,3 +15,12 @@ test('做完後老闆又改過、或已提交的，不會被錯誤還原', async
   const r = await snap.restore(src, dir, base, end); assert.deepEqual([r.done, r.kept], [['中文.txt'], ['a.txt']]); assert.equal(get('a.txt'), '老闆後來改\r\n'); assert.equal(get('中文.txt'), 'x\r\n');
 });
 test('測試用的複製品是當下的樣子，而且在專案外', async t => { const { src, dir, put } = setup(t); await snap.begin(src, dir); put('a.txt', 'now\r\n'); put('t/n.txt', '1'); const to = path.join(dir, '..', 'm'); await snap.mirror(src, dir, to); assert.equal(fs.readFileSync(path.join(to, 'a.txt'), 'utf8'), 'now\r\n'); assert.ok(fs.existsSync(path.join(to, 't/n.txt'))); assert.ok(!fs.existsSync(path.join(to, '.git'))); });
+test('沒進 Git 的檔案：老闆後來改的不蓋掉，員工新增的會清掉', async t => {
+  const { src, dir, g, put, get } = setup(t); put('docs/a.md', '原本'); put('docs/b.md', '原本'); const { base } = await snap.begin(src, dir); for (const f of ['docs/a.md', 'docs/new.md', 'docs/mine.md']) { snap.touch(src, dir, f); snap.touch(src, dir, f); }
+  put('docs/a.md', '員工'); put('docs/b.md', '員工'); put('docs/new.md', '員工'); put('docs/mine.md', '員工'); const end = await snap.seal(src, dir); put('docs/a.md', '老闆後來改'); put('docs/mine.md', '老闆接著寫');
+  const r = await snap.restore(src, dir, base, end); assert.deepEqual(r.kept.sort(), ['docs/a.md', 'docs/mine.md']); assert.deepEqual([get('docs/a.md'), get('docs/b.md'), get('docs/new.md'), get('docs/mine.md')], ['老闆後來改', '原本', null, '老闆接著寫']);
+});
+test('專案的 Git 內容不見了，照樣還原；同時做兩件事或留下鎖也不會失敗', async t => {
+  const { src, dir, put, get } = setup(t), { base } = await snap.begin(src, dir); assert.ok(!fs.existsSync(path.join(dir, 'git/objects/info/alternates'))); fs.writeFileSync(path.join(dir, 'git/index.lock'), ''); put('a.txt', '改\r\n');
+  const [end] = await Promise.all([snap.seal(src, dir), snap.mirror(src, dir, path.join(dir, '..', 'm')), snap.seal(src, dir)]); fs.renameSync(path.join(src, '.git/objects'), path.join(src, '.git/gone')); await snap.restore(src, dir, base, end); assert.equal(get('a.txt'), 'one\r\n');
+});
