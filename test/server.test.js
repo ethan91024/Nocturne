@@ -17,7 +17,7 @@ test('別的網頁拿不到頁面、狀態，也不能下指令', async () => {
   for (const p of ['/../server.js', '/data/state.json', '/%2e%2e/lib/guard.js']) assert.equal((await call(p)).c, 404);
 });
 test('格式不對的內容不收', async () => { for (const b of ['null', '1', '{', '{"text":{"a":1}}', '{"text":" "}']) assert.equal((await api('chat', b)).c, 400, b); assert.equal((await api('__proto__', {})).c, 404); assert.equal((await state()).chat.filter(c => c.from === 'boss').length, 0); });
-test('複製專案途中取消，任務不會復活，副本會清掉', async () => {
+test('開工途中取消，任務不會復活', async () => {
   assert.equal((await state()).tasks[0].paused, true); assert.equal((await api('resume', { id: 't1' })).c, 200); await new Promise(r => setTimeout(r, 250)); assert.equal((await state()).tasks[0].stage, 'queued'); assert.equal((await api('cancel', { id: 't1' })).c, 200);
   await new Promise(r => setTimeout(r, 6000)); assert.equal((await state()).tasks[0].stage, 'cancelled'); assert.ok(!fs.existsSync(path.join(data, 'copies', 't1')));
 });

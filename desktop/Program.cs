@@ -130,6 +130,7 @@ class Office : Form {
     web.CoreWebView2.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e) { e.Handled = true; };
     web.CoreWebView2.WebMessageReceived += delegate(object s, CoreWebView2WebMessageReceivedEventArgs e) { if (!e.Source.StartsWith(home)) return; string what = e.TryGetWebMessageAsString(); BeginInvoke((Action)delegate { Hear(what); }); };
     web.CoreWebView2.ProcessFailed += delegate(object s, CoreWebView2ProcessFailedEventArgs e) { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) web.Reload(); else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) Fail("畫面意外關閉了，請重新打開。"); };
+    web.CoreWebView2.DocumentTitleChanged += delegate { string now = web.CoreWebView2.DocumentTitle; tray.Text = now.StartsWith("(") ? Program.Title + "：" + now.Substring(1, now.IndexOf(')') - 1) + " 件等你決定" : Program.Title; }; // 滑到圖示上就知道有沒有事
     web.CoreWebView2.NavigationCompleted += delegate { wait.Visible = false; web.Visible = true; web.Focus(); };
     web.CoreWebView2.Navigate(home);
   }
