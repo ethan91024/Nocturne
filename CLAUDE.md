@@ -88,6 +88,7 @@ node --test
 - 底線由 `guard.js` 透過 hook 拒絕。不能只靠 auto mode 或提示詞，實測擋不住推送和連資料庫。
 - 被擋時先換做法，真的需要才寫簽呈。簽呈要用白話說明要做什麼、為什麼，不能只貼指令。
 - 等不到回覆就先做別的，再等不到就跳過並標成「尚未驗證」。
+- 框架更新資料庫的指令（Django、Laravel、Rails、Alembic 等）要一個一個列進 `NEVER`，設定裡接的可能就是團隊共用的資料庫。比對前會先拿掉引號、反斜線和換行再看一次，因為同一個指令可以拆開寫。
 - 改 `guard.js` 時同步更新 `test/guard.test.js` 和 `test/actions.test.js`。測試裡的密碼和金鑰都是假的。
 
 ## 中斷與接續（`server.js` 的 `mark`、`reconcile`，`lib/snap.js` 的 `compare`、`adopt`）
