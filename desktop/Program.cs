@@ -90,7 +90,11 @@ class Office : Form {
     ReleaseCapture(); PostMessage(Handle, 0xA1, (IntPtr)CAPTION, (IntPtr)((at.Y << 16) | (at.X & 0xFFFF)));
   }
   void Flip() { WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; }
+  string goal = "decide"; // 點通知後要翻到哪一頁
   void Hear(string what) {
+    if (what.StartsWith("news:")) { // 老闆正看著這個視窗就不用跳
+      string[] n = what.Split(new[] { ':' }, 3); if (n.Length < 3 || Form.ActiveForm == this) return; goal = n[1]; tray.ShowBalloonTip(8000, Program.Title, n[2].Length > 200 ? n[2].Substring(0, 200) : n[2], ToolTipIcon.None); return;
+    }
     if (what == "drag") Grab(); else if (what == "max") Flip(); else if (what == "min") WindowState = FormWindowState.Minimized; else if (what == "close") Close(); else if (what == "state") Tell(true);
     else if (what == "menu") PostMessage(Handle, 0x313, IntPtr.Zero, (IntPtr)((Cursor.Position.Y << 16) | (Cursor.Position.X & 0xFFFF)));
   }
@@ -106,13 +110,14 @@ class Office : Form {
     menu.Items.Add("-");
     menu.Items.Add("結束，讓員工下班", null, delegate { if (MessageBox.Show("進行中的工作會先停下來，下次開門可以按「繼續」接著做。要結束嗎？", Program.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes) Quit(); });
     tray.Icon = Icon; tray.Text = Program.Title; tray.ContextMenuStrip = menu; tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Reveal(); };
+    tray.BalloonTipClicked += delegate { Reveal(); if (web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsString("go:" + goal); };
     watch.Interval = 300; watch.Tick += delegate { if (Program.QuitSignal.WaitOne(0)) Quit(); else if (Program.ShowSignal.WaitOne(0)) Reveal(); else if (server != null && server.HasExited) Fail("辦公室意外停止了，原因請看：\n" + Program.Log); };
     Load += async delegate { try { await Open(); } catch (Exception e) { Fail("辦公室沒有開成功：\n" + e.Message); } };
     FormClosing += delegate(object s, FormClosingEventArgs e) {
       if (leaving) return;
       if (e.CloseReason != CloseReason.UserClosing) { Stop(); return; } // 關機或登出
       e.Cancel = true; web.Visible = false; Hide(); // 按 X 只是收起來，員工繼續工作。畫面也要一起收，不然網頁不知道沒人在看，會一直畫、一直寫閒聊
-      if (!hinted) { hinted = true; tray.ShowBalloonTip(4000, Program.Title, "員工還在工作。點工作列右下角的圖示可以回來，右鍵可以結束。", ToolTipIcon.None); }
+      if (!hinted) { hinted = true; goal = "chat"; tray.ShowBalloonTip(4000, Program.Title, "員工還在工作。點工作列右下角的圖示可以回來，右鍵可以結束。", ToolTipIcon.None); }
     };
   }
 

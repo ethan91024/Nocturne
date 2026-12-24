@@ -30,5 +30,5 @@
   bar.addEventListener('contextmenu', e => { e.preventDefault(); if (!e.target.closest('button')) host.postMessage('menu'); });
   // 對話框開著時，視窗按鈕和拖曳照樣能用
   document.querySelector('#dlg').addEventListener('pointerdown', e => { if (e.target.id !== 'dlg' || e.button) return; const r = e.target.getBoundingClientRect(); if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return; const b = [...win.children].find(x => { const q = x.getBoundingClientRect(); return e.clientX >= q.left && e.clientX < q.right && e.clientY >= q.top && e.clientY < q.bottom; }); if (b) act(b); else if (e.clientY < bar.getBoundingClientRect().bottom) host.postMessage('drag'); });
-  host.addEventListener('message', e => { const big = e.data === 'max'; document.body.classList.toggle('big', big); max.title = big ? '還原' : '放大'; max.setAttribute('aria-label', max.title); }); host.postMessage('state');
+  host.addEventListener('message', e => { if (!['max', 'normal'].includes(e.data)) return; const big = e.data === 'max'; document.body.classList.toggle('big', big); max.title = big ? '還原' : '放大'; max.setAttribute('aria-label', max.title); }); host.postMessage('state');
 })();
