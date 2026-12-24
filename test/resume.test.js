@@ -41,6 +41,8 @@ test('停下來的原因說得清楚，員工寫的字不會誤判', () => {
   const at = Date.now() / 1000 + 3600, l = failure("You've hit your session limit · resets 3:45pm", { status: 'rejected', resetsAt: at });
   assert.equal(l.kind, 'limit'); assert.equal(l.until, at * 1000); assert.match(l.message, /額度用完了，預計 .+ 恢復/); assert.equal(failure('x', { status: 'allowed', resetsAt: at }).kind, undefined);
   assert.equal(failure('Login expired · Please run /login').kind, 'auth'); assert.equal(failure('API Error: Unable to connect to API (ECONNREFUSED)').kind, 'net'); assert.equal(failure('API Error: Repeated 529 Overloaded errors').kind, 'busy'); assert.equal(failure('程式錯誤').kind, undefined);
+  for (const [x, kind, re] of [['OAuth access token has been revoked', 'auth', /重新登入/], ['This organization has been disabled.', 'auth', /登入/], ['API Error: 500 Internal server error', 'busy', /忙線/], ['API Error: Request timed out.', 'net', /網路/], ['Unable to connect to API: SSL certificate has expired', 'net', /網路/], ["You've hit your monthly spend limit · /usage-credits to raise it", 'limit', /額度/],
+    ['Prompt is too long · automatic compaction failed', undefined, /拆小/], ["There's an issue with the selected model (claude-x). It may not exist or you may not have access to it.", undefined, /更新 Claude Code/], ["error: unknown option '--restricted'", undefined, /更新 Claude Code/], ['error_max_structured_output_retries', undefined, /照格式/], ['Something odd', undefined, /沒看過的錯誤：Something odd/]]) { const e = failure(x); assert.equal(e.kind, kind, x); assert.match(e.message, re, x); }
 });
 
 // ── 整個流程 ──

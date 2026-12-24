@@ -2,9 +2,9 @@
 const { test, describe } = require('node:test'), CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
 const snap = require('../lib/snap'), wait = ms => new Promise(r => setTimeout(r, ms));
 const LEAD = { id: 'l1', name: 'Quill', species: 'owl', role: 'lead', title: '小組長', projectId: 'p1' }, IRIS = { id: 'manager', name: 'Iris', species: 'eyeball', role: 'manager', title: '大主管', projectId: null };
-async function office(t, PORT, make) { // 這裡的 claude 是一支只會等待的程式，不會連到真的 Claude
+async function office(t, PORT, make, code = 'System.Threading.Thread.Sleep(20000);') { // 這裡的 claude 是一支只會等待的程式，不會連到真的 Claude
   const top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-trouble-')), data = path.join(top, 'data'), src = path.join(top, 'src'), bin = path.join(top, '.local', 'bin'); for (const d of [data, src, bin]) fs.mkdirSync(d, { recursive: true });
-  fs.writeFileSync(path.join(top, 'f.cs'), 'class P{static void Main(){System.Threading.Thread.Sleep(20000);}}'); execFileSync(CSC, ['/nologo', '/out:' + path.join(bin, 'claude.exe'), path.join(top, 'f.cs')], { stdio: 'pipe', windowsHide: true });
+  fs.writeFileSync(path.join(top, 'f.cs'), `class P{static void Main(){string bin=System.AppDomain.CurrentDomain.BaseDirectory;${code}}}`); execFileSync(CSC, ['/nologo', '/out:' + path.join(bin, 'claude.exe'), path.join(top, 'f.cs')], { stdio: 'pipe', windowsHide: true });
   const g = (...a) => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@x', '-c', 'core.autocrlf=false', ...a], { cwd: src, stdio: 'pipe' }).toString().trim(), put = (f, s) => fs.writeFileSync(path.join(src, f), s), get = f => { try { return fs.readFileSync(path.join(src, f), 'utf8'); } catch { return null; } };
   g('init', '-q', '-b', 'main'); put('a.txt', '1\n2\n3\n'); put('b.txt', '原本\n'); g('add', '-A'); g('commit', '-qm', 'x');
   const file = path.join(data, 'state.json'), state = await make({ data, src, put, get, g }); fs.writeFileSync(file, JSON.stringify({ projects: [{ id: 'p1', name: 'x', path: src }], agents: [IRIS, LEAD], tasks: [], settings: { gossip: false }, ...state }));
@@ -43,6 +43,11 @@ test('存不進硬碟：告訴老闆，好了以後自己補存', async t => {
 test('任務很多時，還沒結束的舊任務不能從畫面上消失', async t => {
   const T = (i, stage) => ({ id: 'b' + String(i).padStart(7, '0'), projectId: 'p1', title: 't' + i, brief: 'x', stage, direct: true, noBackup: true, steps: [], feedback: [], files: [], warnings: [], unsure: [], at: Date.now(), doneAt: Date.now() });
   const o = await office(t, 4898, () => ({ tasks: [T(0, 'delivery'), ...Array.from({ length: 80 }, (_, i) => T(i + 1, 'done'))] })), v = await o.view(); assert.equal(v.tasks[0].id, 'b0000000'); assert.ok(v.tasks.length <= 61); assert.equal(v.tasks.at(-1).title, 't80');
+});
+test('Claude 一直沒照格式回報：只看不改的自動再試一次，還是不行就用白話停下來', async t => {
+  const o = await office(t, 4901, async () => ({ tasks: [{ id: 'aaaaaaa8', projectId: 'p1', title: 'x', brief: 'x', stage: 'queued', copy: '', steps: [], feedback: [], at: Date.now() }] }), `System.IO.File.AppendAllText(bin+"n.txt","x");System.Console.In.ReadToEnd();System.Console.WriteLine("{\\"type\\":\\"result\\",\\"subtype\\":\\"error_max_structured_output_retries\\",\\"is_error\\":true}");`);
+  await o.act('resume', { id: 'aaaaaaa8' }); const v = await o.until(v => v.tasks[0].paused && v.tasks[0].note.includes('遇到問題'), '停下來'); assert.match(v.tasks[0].note, /沒有照格式回報。按「繼續」/); assert.doesNotMatch(v.tasks[0].note, /error_/);
+  assert.equal(fs.readFileSync(path.join(o.src, '..', '.local', 'bin', 'n.txt'), 'utf8'), 'xx');
 });
 test('專案資料夾不見了：停下來說清楚，還是能取消和移除', async t => {
   const o = await office(t, 4899, ({ data }) => ({ tasks: [{ id: 'aaaaaaa1', projectId: 'p1', title: 'x', brief: 'x', stage: 'queued', paused: true, copy: path.join(data, 'copies', 'aaaaaaa1'), steps: [], feedback: [], at: Date.now() }] })); fs.renameSync(o.src, o.src + '2');
