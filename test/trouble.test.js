@@ -32,6 +32,11 @@ test('從頭做、還原時有檔案收不回來：要停下來說清楚，不�
   await o.act('cancel', { id }); await o.until(v => !v.tasks[0].busy && v.tasks[0].stage === 'cancelled', '取消'); assert.match(await o.act('restore', { id }), /b\.txt.*關掉/); assert.ok(!o.saved().tasks[0].restored);
   await free(); assert.match(await o.act('restore', { id }), /ok/); assert.ok((await o.view()).tasks[0].restored, '分兩次收完也要算已還原'); assert.equal(o.get('b.txt'), '原本\n');
 });
+test('從頭做：老闆說過的話要留著，之前同意的計畫不算數，要重新看過', async t => {
+  const id = 'aaaaaa12', o = await office(t, 4907, async ({ data, src, put }) => { const dir = path.join(data, 'backup', id), { base } = await snap.begin(src, dir); snap.touch(src, dir, 'a.txt'); put('a.txt', '員工\n'); const mark = await snap.seal(src, dir);
+    return { tasks: [{ id, projectId: 'p1', title: 'x', brief: 'x', stage: 'work', paused: true, direct: true, approved: true, copy: src, base, mark, branch: 'main', steps: [{ title: 'x' }], feedback: ['老闆退回：字大一點', '老闆同意計畫時決定：名稱不能重複'], at: Date.now() }] }; });
+  assert.match(await o.act('redo', { id }), /ok/); await wait(400); assert.deepEqual(o.saved().tasks[0].feedback, ['老闆退回：字大一點']); assert.equal(o.get('a.txt'), lines(1, 2, 3));
+});
 test('跟 Iris 說到一半被關掉：重開後要說沒回到，不能當作已經回過', async t => {
   const o = await office(t, 4882, () => ({})); await o.act('chat', { text: '幫我看報表' }); await o.until(v => v.managerBusy, '開始回'); await wait(700); await o.crash(); await o.open();
   const c = (await o.view()).chat, mine = c.find(x => x.from === 'boss'); assert.ok(!mine.seen, '還沒回的不能標成看過'); assert.equal(c.at(-1).from, 'manager'); assert.match(c.at(-1).text, /還沒回/);
