@@ -27,9 +27,10 @@ for (const t of S.tasks) if (!TERMINAL.includes(t.stage) && !WAIT.includes(t.sta
 let st, bt, trouble = ''; // trouble：存不進硬碟時要讓老闆知道
 const nap = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), HELD = ['EPERM', 'EBUSY', 'EACCES'];
 let kept = 0;
-const writeState = () => { const tmp = FILE + '.tmp', fd = fs.openSync(tmp, 'w'); try { fs.writeFileSync(fd, JSON.stringify(S, null, 1)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } // 真的寫進硬碟才換上去，突然斷電才不會變成空檔
+let wrote = ''; // 員工每用一次工具都會走到這裡，內容沒變就不寫，不然會一直把整份重寫進硬碟
+const writeState = () => { const all = JSON.stringify(S, null, 1); if (all === wrote) return; const tmp = FILE + '.tmp', fd = fs.openSync(tmp, 'w'); try { fs.writeFileSync(fd, all); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } // 真的寫進硬碟才換上去，突然斷電才不會變成空檔
   if (!salvaged && now() - kept > 6e4 && fs.existsSync(FILE)) { kept = now(); try { fs.copyFileSync(FILE, PREV); } catch (e) { console.error('備用的那份沒存成', e.message); } } salvaged = false;
-  for (let i = 0; ; i++) try { fs.renameSync(tmp, FILE); break; } catch (e) { if (i > 4 || !HELD.includes(e.code)) throw e; nap(30); } }; // 防毒或備份軟體剛好在讀，等一下就好
+  for (let i = 0; ; i++) try { fs.renameSync(tmp, FILE); break; } catch (e) { if (i > 4 || !HELD.includes(e.code)) throw e; nap(30); } wrote = all; }; // 防毒或備份軟體剛好在讀，等一下就好
 function changed() {
   if (!st) st = setTimeout(store, 300);
   if (!bt) bt = setTimeout(() => { bt = 0; let d; for (const r of sse) if (r.writableNeedDrain) r.late = true; else r.write(d ||= news()); }, 120); // 畫面來不及收就先不塞，等它收完再給最新的，不然會一直堆在記憶體
@@ -40,7 +41,9 @@ function store() { // 存不進去就一直補存，不能等到老闆下一次�
 }
 const recent = (l, n, open) => l.filter((x, i) => i >= l.length - n || open(x)), unanswered = c => c.asks && !c.answered || c.from === 'boss' && !c.seen; // 太多就只留新的，但還沒結束的一定要留
 const agentView = a => { const l = live.get(a.id); return { ...a, can: a.role === 'manager' ? '只負責溝通和審核' : a.role === 'lead' ? '只能看，負責規劃和檢查' : !a.projectId ? '平常休息，派工時依職位決定' : CAN[JOBS[a.job]?.mode || 'write'], status: l?.waiting ? 'waiting' : l?.n ? (l.kind || 'working') : 'idle', doing: l?.n ? l.doing : '', log: logs.get(a.id) || [] }; };
-const view = () => ({ projects: S.projects, author: S.author, agents: S.agents.map(agentView), trouble, tasks: recent(S.tasks, 60, t => !TERMINAL.includes(t.stage)).map(({ feedback, blocked, answers, hidden, theirs, force, talks, ...t }) => t), chat: recent(S.chat, 100, unanswered), files: S.files.filter(f => f.sent).map(({ id, name, size, kind, gone }) => ({ id, name, size, kind, gone })), tokens: S.tokens, settings: S.settings, lines: S.lines, partyAt: S.partyAt, approvals: [...approvals.values()].map(({ res, ...a }) => a), managerBusy: !!live.get('manager')?.n });
+// 畫面用不到的不送：每動一下就會整份送一次
+const slimView = ({ feedback, blocked, answers, hidden, theirs, force, talks, brief, plan, doubts, listed, allowed, ...t }) => ({ ...t, draft: t.stage === 'planReview' ? t.draft : undefined, files: t.files?.length > 100 ? { length: t.files.length } : t.files, steps: t.steps?.map(({ instructions, summary, half, ...s }) => s) });
+const view = () => ({ projects: S.projects, author: S.author, agents: S.agents.map(agentView), trouble, tasks: recent(S.tasks, 60, t => !TERMINAL.includes(t.stage)).map(slimView), chat: recent(S.chat, 100, unanswered), files: S.files.filter(f => f.sent).map(({ id, name, size, kind, gone }) => ({ id, name, size, kind, gone })), tokens: S.tokens, settings: S.settings, lines: S.lines, partyAt: S.partyAt, approvals: [...approvals.values()].map(({ res, ...a }) => a), managerBusy: !!live.get('manager')?.n });
 const say = (text, taskId) => { S.chat.push({ from: 'manager', text, at: now(), taskId }); S.chat = recent(S.chat, 300, unanswered); changed(); };
 const log = (aid, text) => { const l = logs.get(aid) || []; l.push({ at: now(), text: String(text).slice(0, 300) }); logs.set(aid, l.slice(-60)); changed(); };
 { const l = S.chat.filter(c => c.from === 'boss' && !c.seen && !c.told); if (l.length) { for (const c of l) c.told = true; say(`上次關門前你說的「${(l.at(-1).text || '附檔').slice(0, 40)}」我還沒回到。再傳一句，我會連同前面的一起回。`); } }
@@ -210,7 +213,7 @@ async function reconcile(t, force) { // 沒有衝突就回傳 null，並把老�
   t.branch = g.branch; const p = proj(t.projectId); if (p) t.hidden = secretList(p.home || p.path); await mark(t); writeState();
   return null;
 }
-const jammed = (l, what) => `有 ${l.length} 個檔案正被其他程式開著，寫不進去，所以${what}：${l.slice(0, 5).join('、')}。其他的已經收回；關掉用到它們的程式後再按一次`;
+const jammed = (l, what) => `有 ${l.length} 個檔案寫不進去，可能正被其他程式開著，所以${what}：${l.slice(0, 5).join('、')}。其他的已經收回；關掉用到它們的程式後再按一次`;
 const askBoss = (t, c) => { t.paused = true; t.clash = c; t.note = '專案在中途有變動，要你決定怎麼接'; say(`「${t.title}」先不動。${c.why.join('，')}，請到「待你決定」選怎麼接。`, t.id); };
 // 這次改了什麼：跟開工前比，不是跟最後一次提交比
 // 列檔名時，沒列完一定要講還有幾個，不然看的人會以為就這些
@@ -443,10 +446,11 @@ const API = {
   async accept(b) { const t = need(task(b.id), '找不到任務'), p = need(proj(t.projectId), '專案已移除'); if (t.stage !== 'delivery' || t.busy) throw new Error('這個任務現在不能結案'); t.stage = 'done'; t.doneAt = now(); wipe(path.join(COPIES, t.id + '-test')); if (t.files?.length) S.partyAt = now(); endTalks(t);
     say(t.files?.length ? `「${t.title}」結案了。修改在專案裡，還沒提交，你在 SourceTree 確認後自己提交就好。` : `「${t.title}」已結案，這次只有報告，沒有改任何檔案。`, t.id); kick(p.id); },
   async restore(b) { const t = need(task(b.id), '找不到任務'); if (!t.direct || t.restored || t.busy || !(TERMINAL.includes(t.stage) || t.stage === 'delivery') || !t.base) throw new Error('這個任務現在不能還原'); if (t.noBackup || !fs.existsSync(vault(t))) throw new Error('備份已經過期刪除'); const other = S.tasks.find(x => x !== t && x.projectId === t.projectId && x.stage !== 'queued' && !TERMINAL.includes(x.stage) && !WAIT.includes(x.stage)); if (other) throw new Error(`「${other.title}」還沒做完，請等它做完或先取消，再還原這件`);
-    t.busy = true; let r; try { const g = await git.state(t.copy); if (g.busy) throw new Error('專案正在合併或重整到一半，請先在 SourceTree 處理完，再還原');
-      if (t.branch && g.branch !== t.branch && await git.has(t.copy, t.branch)) throw new Error(`沒有還原，專案沒動到。這件是在 ${t.branch} 分支做的，你現在在 ${g.branch}，請先切回去再按一次`); // 在別的分支收不到東西，卻會標成已還原，之後就不能再按
-      r = await snap.restore(t.copy, vault(t), t.base, t.end || t.mark || t.base); if (r.stuck.length) throw new Error(jammed(r.stuck, '還沒全部還原')); t.restored = true; wipe(path.join(COPIES, t.id + '-test')); if (t.stage === 'delivery') { t.stage = 'cancelled'; t.doneAt = now(); endTalks(t); } } finally { t.busy = false; }
-    say(`「${t.title}」已還原 ${r.done.length} 個檔案到開工前。${r.kept.length ? `這幾個後來又有人改過，我沒動：${names(r.kept, 8)}。` : ''}`, t.id); kick(t.projectId); },
+    // 看內容，不看分支名稱（老闆可能把修改提交到別的分支）。全部真的收回才標成已還原，不然要留著按鈕讓他換個分支再按
+    t.busy = true; let r, real, same; try { const g = await git.state(t.copy); if (g.busy) throw new Error('專案正在合併或重整到一半，請先在 SourceTree 處理完，再還原');
+      r = await snap.restore(t.copy, vault(t), t.base, t.end || t.mark || t.base); real = r.done.filter(f => !r.same.includes(f)); t.back = [...new Set([...(t.back || []), ...real])]; if (r.stuck.length) throw new Error(jammed(r.stuck, '還沒全部還原')); same = r.same.filter(f => !t.back.includes(f));
+      if (real.length && !same.length) t.restored = true; wipe(path.join(COPIES, t.id + '-test')); if (t.stage === 'delivery') { t.stage = 'cancelled'; t.doneAt = now(); endTalks(t); } } finally { t.busy = false; }
+    say(`「${t.title}」${real.length ? `已還原 ${real.length} 個檔案到開工前` : '沒有東西可以收回，專案沒動到'}。${same.length ? `有 ${same.length} 個檔案在這裡本來就是開工前的樣子；如果你把修改提交到別的分支，切過去後到「任務」再按一次還原。` : ''}${r.kept.length ? `這幾個後來又有人改過，我沒動：${names(r.kept, 8)}。` : ''}`, t.id); kick(t.projectId); },
   async openTree(b) { // 用 SourceTree 打開專案，讓老闆檢查和提交
     const p = need(proj(b.id), '專案已移除'), e = process.env, exe = [[e.LOCALAPPDATA, 'SourceTree'], [e['ProgramFiles(x86)'], 'Atlassian', 'Sourcetree'], [e.ProgramFiles, 'Atlassian', 'Sourcetree']].filter(x => x[0]).map(x => path.join(...x, 'SourceTree.exe')).find(x => fs.existsSync(x)); if (!exe) throw new Error('找不到 SourceTree，請自己打開它檢查');
     await new Promise((ok, no) => { const c = spawn(exe, ['-f', p.path, 'status'], { detached: true, stdio: 'ignore' }); c.once('error', x => no(new Error('打不開 SourceTree：' + x.message))); c.once('spawn', () => { c.unref(); ok(); }); }); },
