@@ -54,6 +54,11 @@ test('在別的分支按還原：不能什麼都沒收就標成已還原，切�
     return { tasks: [{ id, projectId: 'p1', title: 'x', brief: 'x', stage: 'done', direct: true, copy: src, base, mark: end, end, branch: 'work', files: [{ s: 'M', f: 'a.txt' }], steps: [], feedback: [], at: Date.now(), doneAt: Date.now() }] }; });
   assert.match(await o.act('restore', { id }), /work 分支做的，你現在在 main/); assert.ok(!o.saved().tasks[0].restored); o.g('checkout', '-q', 'work'); o.put('a.txt', lines(1, '員工', 3)); assert.match(await o.act('restore', { id }), /ok/); assert.equal(o.get('a.txt'), lines(1, 2, 3));
 });
+test('Iris 用選項問、老闆直接打字回：她要看得到題目；分派到不存在的專案要講', async t => {
+  const o = await office(t, 4903, async () => ({ chat: [{ from: 'boss', text: '改報表', at: 1, seen: true }, { from: 'manager', text: '先確認一下', at: 2, asks: [{ question: '日期用哪種', multi: false, options: [{ label: '民國年', note: '' }, { label: '西元年', note: '' }] }] }] }), `var i=new System.IO.StreamReader(System.Console.OpenStandardInput(),System.Text.Encoding.UTF8);System.IO.File.WriteAllText(bin+"in.txt",i.ReadToEnd());System.Console.WriteLine("{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"structured_output\\":{\\"reply\\":\\"ok\\",\\"asks\\":[],\\"relay\\":[],\\"assignments\\":[{\\"project_id\\":\\"gone\\",\\"title\\":\\"T1\\",\\"brief\\":\\"b\\",\\"report_only\\":false,\\"plan\\":\\"default\\",\\"max_members\\":1}]}}");`);
+  await o.act('chat', { text: '就第一個' }); const v = await o.until(v => v.chat.some(c => /沒有分派出去/.test(c.text)), '說沒有分派'); assert.match(v.chat.at(-1).text, /T1.*找不到那個專案/); assert.equal(v.tasks.length, 0);
+  const got = fs.readFileSync(path.join(o.src, '..', '.local', 'bin', 'in.txt'), 'utf8'); assert.match(got, /日期用哪種.*\(1\) 民國年、\(2\) 西元年/); assert.match(got, /【還沒回】老闆：就第一個/);
+});
 test('專案資料夾不見了：停下來說清楚，還是能取消和移除', async t => {
   const o = await office(t, 4899, ({ data }) => ({ tasks: [{ id: 'aaaaaaa1', projectId: 'p1', title: 'x', brief: 'x', stage: 'queued', paused: true, copy: path.join(data, 'copies', 'aaaaaaa1'), steps: [], feedback: [], at: Date.now() }] })); fs.renameSync(o.src, o.src + '2');
   await o.act('resume', { id: 'aaaaaaa1' }); const v = await o.until(v => v.tasks[0].paused, '要停下來'); assert.match(v.tasks[0].note, /找不到|不見/); assert.match(v.tasks[0].note, /資料夾/); await o.act('cancel', { id: 'aaaaaaa1' }); assert.match(await o.act('removeProject', { id: 'p1' }), /ok/);
