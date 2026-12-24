@@ -50,3 +50,8 @@ test('底線不管包在哪裡都擋；名字像的檔案不誤擋', () => {
   for (const c of ['bash -c "git push"', 'cmd /c "git push"', 'powershell -c "iwr http://x"', 'git push;ls', '(git push)', 'git push>a', 'x=$(git push)', "sh -c 'psql'", 'git -c a=b push', 'C:/tools/sqlcmd.exe -S x', 'java -cp a B jdbc:sqlserver://x', 'git commit -m x', 'git clean -fdx', 'git stash', 'git checkout main', 'echo x && curl http://x', 'Stop-Process -Id 3', 'claude -p x', 'git config user.name x']) assert.equal(sh(c), 'deny', c);
   for (const c of ['git diff -- src/config/a.js', 'npm run format', 'node src/deploy.js', 'git log --format=%h', 'git ls-files --eol a.jsp', 'git checkout -- src/a.js', 'ls 2>/dev/null', 'grep -rn push src', 'powershell -c Get-Date', 'mvn test', 'javac -d build/classes src/A.java', 'git branch -a']) assert.equal(sh(c), 'auto', c);
 });
+test('認得下載套件的指令，一般指令不算', () => {
+  const { installs } = require('../lib/guard');
+  for (const c of ['npm install', 'npm i lodash', 'npm --prefix web ci', 'npm.cmd install x', 'cd web && npm install', 'pnpm add x', 'yarn', 'yarn add x', 'npx create-vite app', 'npm create vite@latest', 'npm init vite', 'python -m pip install flask', 'pip3 install -r a.txt', 'uv add x', 'poetry add x', 'dotnet add package X', 'dotnet add a.csproj package X', 'dotnet restore', 'cargo add x', 'go get x', 'go mod tidy', 'composer require x', 'gem install x', 'winget install x', 'bash -c "npm install x"']) assert.ok(installs(c), c);
+  for (const c of ['npm test', 'npm run build', 'npm start', 'node a.js', 'node install.js', 'npx --no-install vitest', 'npm ls', 'pip list', 'dotnet build', 'cargo build', 'go build', 'git status', 'yarn test', 'python add.py']) assert.ok(!installs(c), c);
+});

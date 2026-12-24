@@ -17,3 +17,12 @@ test('貼外層資料夾會找到裡面唯一的 Git 專案，有多個或沒有
     mk('b'); await assert.rejects(locate(top), /有 2 個 Git 專案/);
   } finally { fs.rmSync(top, { recursive: true, force: true }); }
 });
+test('開新專案：空白提交、作者只在專案裡，有東西的資料夾不碰', async t => {
+  const fs = require('fs'), path = require('path'), os = require('os'), { execFileSync } = require('child_process'), git = require('../lib/git'), top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-new-')), who = { name: '小明', email: 'me@home.test' }; t.after(() => fs.rmSync(top, { recursive: true, force: true }));
+  const p = path.join(top, '我的 app'), g = (...a) => execFileSync('git', a, { cwd: p, encoding: 'utf8' }).trim(), global = () => { try { return execFileSync('git', ['config', '--global', '--list'], { encoding: 'utf8' }); } catch { return ''; } }, was = global();
+  await git.create(p, who); assert.equal(g('log', '--format=%an|%ae|%cn|%ce|%s'), '小明|me@home.test|小明|me@home.test|初始提交'); assert.equal(g('config', '--local', 'user.email'), who.email); assert.equal(global(), was); assert.deepEqual(fs.readdirSync(p), ['.git']);
+  assert.equal((await git.inspect(p)).branch, 'main'); assert.equal(await git.blank(p), true); fs.writeFileSync(path.join(p, 'a.txt'), 'a'); assert.equal(await git.blank(p), false);
+  await assert.rejects(git.create(p, who), /已經有東西/); assert.equal(fs.readFileSync(path.join(p, 'a.txt'), 'utf8'), 'a'); await assert.rejects(git.create(path.join(p, 'in'), who), /另一個 Git 專案/); assert.ok(!fs.existsSync(path.join(p, 'in')));
+  for (const [x, w, re] of [['app', who, /完整/], ['\\\\nas\\x', who, /完整/], ['D:\\', who, /名稱/], [path.join(top, 'no', 'x'), who, /外層/], [path.join(top, 'a?b'), who, /不能用/], [path.join(top, 'con'), who, /不能用/], [path.join(top, 'z'), { name: '', email: 'a@b' }, /作者名稱/], [path.join(top, 'z'), { name: 'a', email: 'x' }, /信箱/]]) await assert.rejects(git.create(x, w), re, x);
+  assert.deepEqual(fs.readdirSync(top), ['我的 app']); const e = path.join(top, 'empty'); fs.mkdirSync(e); await git.create(e, who); assert.equal(await git.blank(e), true);
+});
