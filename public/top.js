@@ -21,7 +21,7 @@
   addEventListener('pointermove', e => { const r = eye.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2, d = v => Math.abs(v) < 24 ? 0 : Math.sign(v); if (d(x) !== lx || d(y) !== ly) { lx = d(x); ly = d(y); look(); } });
   setInterval(() => { if (document.hidden || still.matches) return; tick = performance.now() / 700; paint(); }, 50);
   setInterval(() => { if (document.hidden || still.matches) return; const v = Math.round(Cast.lid(performance.now() / 1000) / Cast.LIDS * 6); if (v !== lid) { lid = v; look(); } }, 33);
-  new ResizeObserver(paint).observe(bar); paint(); look();
+  new ResizeObserver(paint).observe(bar); paint(); look(); eye.addEventListener('contextrestored', look);
 
   if (!host) return; // 用瀏覽器開時沒有視窗按鈕
   document.body.classList.add('desk'); const win = document.querySelector('#win'), max = document.querySelector('#winMax'); win.hidden = false;

@@ -1,0 +1,46 @@
+// 平常測不到的意外：存檔失敗、做到一半被關掉、資料夾不見、電腦睡眠、事情多到超過上限
+const { test, describe } = require('node:test'), CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
+const snap = require('../lib/snap'), wait = ms => new Promise(r => setTimeout(r, ms));
+const LEAD = { id: 'l1', name: 'Quill', species: 'owl', role: 'lead', title: '小組長', projectId: 'p1' }, IRIS = { id: 'manager', name: 'Iris', species: 'eyeball', role: 'manager', title: '大主管', projectId: null };
+async function office(t, PORT, make) { // 這裡的 claude 是一支只會等待的程式，不會連到真的 Claude
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-trouble-')), data = path.join(top, 'data'), src = path.join(top, 'src'), bin = path.join(top, '.local', 'bin'); for (const d of [data, src, bin]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(top, 'f.cs'), 'class P{static void Main(){System.Threading.Thread.Sleep(20000);}}'); execFileSync(CSC, ['/nologo', '/out:' + path.join(bin, 'claude.exe'), path.join(top, 'f.cs')], { stdio: 'pipe', windowsHide: true });
+  const g = (...a) => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@x', '-c', 'core.autocrlf=false', ...a], { cwd: src, stdio: 'pipe' }).toString().trim(), put = (f, s) => fs.writeFileSync(path.join(src, f), s), get = f => { try { return fs.readFileSync(path.join(src, f), 'utf8'); } catch { return null; } };
+  g('init', '-q', '-b', 'main'); put('a.txt', '1\n2\n3\n'); put('b.txt', '原本\n'); g('add', '-A'); g('commit', '-qm', 'x');
+  const file = path.join(data, 'state.json'), state = await make({ data, src, put, get, g }); fs.writeFileSync(file, JSON.stringify({ projects: [{ id: 'p1', name: 'x', path: src }], agents: [IRIS, LEAD], tasks: [], settings: { gossip: false }, ...state }));
+  const call = (p, b, h = {}) => new Promise((ok, no) => { const r = http.request({ host: '127.0.0.1', port: PORT, path: p, method: b ? 'POST' : 'GET', headers: { host: 'localhost:' + PORT, ...h } }, x => { let s = ''; x.setEncoding('utf8').on('data', d => { s += d; if (p === '/api/events' && s.includes('\n\n')) { ok(JSON.parse(s.slice(6, s.indexOf('\n\n')))); r.destroy(); } }).on('end', () => ok(s)); }); r.on('error', no); r.end(b && JSON.stringify(b)); });
+  let srv, T; const open = async () => { srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--tray'], { env: { ...process.env, USERPROFILE: top, OFFICE_WEB_PORT: PORT, OFFICE_DATA: data }, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r)); T = { 'x-office-token': (await call('/')).match(/office-token" content="(\w+)/)[1] }; };
+  const crash = async () => { const end = new Promise(r => srv.once('exit', r)); srv.kill('SIGKILL'); await end; };
+  t.after(async () => { if (srv && srv.exitCode === null && !srv.signalCode) { const end = new Promise(r => srv.once('exit', r)); srv.stdin.end(); await end; } await wait(300); fs.rmSync(top, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+  await open(); const view = () => call('/api/events'), until = async (f, why) => { for (let i = 0; i < 300; i++) { const v = await view(); if (f(v)) return v; await wait(100); } throw new Error('等太久：' + why); };
+  return { data, file, open, crash, view, until, act: (n, b = {}) => call('/api/' + n, b, T), saved: () => JSON.parse(fs.readFileSync(file, 'utf8')), put, get, g, src };
+}
+const lines = (...l) => l.map(x => x + '\n').join('');
+
+describe('意外', { concurrency: true, skip: !fs.existsSync(CSC) }, () => {
+test('取消到一半被關掉：之後還原，老闆自己後來改的不能被蓋掉', async t => {
+  const o = await office(t, 4881, async ({ data, src, put }) => { const dir = path.join(data, 'backup', 'aaaaaaa1'), { base } = await snap.begin(src, dir); snap.touch(src, dir, 'a.txt'); put('a.txt', lines(1, '員工', 3)); const mark = await snap.seal(src, dir); put('b.txt', '老闆後來改的\n'); put('c.txt', '老闆新增的\n');
+    return { tasks: [{ id: 'aaaaaaa1', projectId: 'p1', title: 'x', brief: 'x', stage: 'cancelled', direct: true, copy: src, base, mark, branch: 'main', busy: true, steps: [], feedback: [], at: Date.now(), doneAt: Date.now() }] }; });
+  const v = await o.until(v => v.tasks[0].files?.length, '要列出改到一半的檔案，老闆才有還原的按鈕可以按'); assert.deepEqual(v.tasks[0].files.map(f => f.f), ['a.txt']);
+  assert.match(await o.act('restore', { id: 'aaaaaaa1' }), /ok/); assert.equal(o.get('a.txt'), lines(1, 2, 3)); assert.equal(o.get('b.txt'), '老闆後來改的\n'); assert.equal(o.get('c.txt'), '老闆新增的\n');
+});
+test('跟 Iris 說到一半被關掉：重開後要說沒回到，不能當作已經回過', async t => {
+  const o = await office(t, 4882, () => ({})); await o.act('chat', { text: '幫我看報表' }); await o.until(v => v.managerBusy, '開始回'); await wait(700); await o.crash(); await o.open();
+  const c = (await o.view()).chat, mine = c.find(x => x.from === 'boss'); assert.ok(!mine.seen, '還沒回的不能標成看過'); assert.equal(c.at(-1).from, 'manager'); assert.match(c.at(-1).text, /還沒回/);
+});
+test('存不進硬碟：告訴老闆，好了以後自己補存', async t => {
+  const o = await office(t, 4883, () => ({})), tmp = o.file + '.tmp'; await wait(600); fs.mkdirSync(tmp); await o.act('settings', { maxTeam: 2 });
+  await o.until(v => v.trouble, '畫面要說存不進去'); fs.rmdirSync(tmp); await o.until(v => !v.trouble, '好了要收掉提醒'); assert.equal(o.saved().settings.maxTeam, 2, '不用等下一次操作就要補存');
+});
+test('任務很多時，還沒結束的舊任務不能從畫面上消失', async t => {
+  const T = (i, stage) => ({ id: 'b' + String(i).padStart(7, '0'), projectId: 'p1', title: 't' + i, brief: 'x', stage, direct: true, noBackup: true, steps: [], feedback: [], files: [], warnings: [], unsure: [], at: Date.now(), doneAt: Date.now() });
+  const o = await office(t, 4898, () => ({ tasks: [T(0, 'delivery'), ...Array.from({ length: 80 }, (_, i) => T(i + 1, 'done'))] })), v = await o.view(); assert.equal(v.tasks[0].id, 'b0000000'); assert.ok(v.tasks.length <= 61); assert.equal(v.tasks.at(-1).title, 't80');
+});
+test('專案資料夾不見了：停下來說清楚，還是能取消和移除', async t => {
+  const o = await office(t, 4899, ({ data }) => ({ tasks: [{ id: 'aaaaaaa1', projectId: 'p1', title: 'x', brief: 'x', stage: 'queued', paused: true, copy: path.join(data, 'copies', 'aaaaaaa1'), steps: [], feedback: [], at: Date.now() }] })); fs.renameSync(o.src, o.src + '2');
+  await o.act('resume', { id: 'aaaaaaa1' }); const v = await o.until(v => v.tasks[0].paused, '要停下來'); assert.match(v.tasks[0].note, /找不到|不見/); assert.match(v.tasks[0].note, /資料夾/); await o.act('cancel', { id: 'aaaaaaa1' }); assert.match(await o.act('removeProject', { id: 'p1' }), /ok/);
+});
+});
+test('電腦睡一晚醒來，不能把員工當成太久沒反應', () => {
+  const { patience } = require('../lib/claude'); let now = 0, out = 0; const p = patience(1800e3, () => out++, () => now); for (let i = 0; i < 60; i++) { now += 1e4; p.tick(); } now += 8 * 36e5; p.tick(); assert.equal(out, 0, '睡著的時間不算'); for (let i = 0; i < 130; i++) { now += 1e4; p.tick(); } assert.equal(out, 1, '醒著真的沒反應還是要停'); p.stop();
+});

@@ -308,20 +308,22 @@ const Cast = (() => {
   // 一輪切幾格看身體動多少：量過一輪 120 格裡真的不同的張數，幾乎不動的切細只是白畫。走路大家都動得多
   const LIDS = 12, ACTS = 114, CALM = ['owl', 'axolotl', 'muncher', 'sprite', 'toast', 'cloud', 'boss']; let bg = false, crew = null; const waiting = new Map();
   const step = (t, sp, walk) => { const n = !walk && CALM.includes(sp) ? 12 : 60; return Math.floor(((t % 4) + 4) % 4 * n / 4 + .01) / n * 4; };
-  let room = 4000; const seen = (most = () => room) => { let now = new Map(), old = new Map(); return { get: k => { let v = now.get(k); if (!v && (v = old.get(k))) now.set(k, v); return v; }, set: (k, v) => { if (now.size > most()) { old = now; now = new Map(); } now.set(k, v); return v; } }; }; // 太多就丟掉最久沒用的一半，不會一次全部重畫
+  let room = 4000; const seen = (most = () => room) => { let now = new Map(), old = new Map(); return { get: k => { let v = now.get(k); if (!v && (v = old.get(k))) now.set(k, v); return v; }, clear: () => { now = new Map(); old = new Map(); }, set: (k, v) => { if (now.size > most()) { old = now; now = new Map(); } now.set(k, v); return v; } }; }; // 太多就丟掉最久沒用的一半，不會一次全部重畫
   const cache = seen(), raw = seen(() => 500);
   // 每個「看得到角色的位置」（who）各記自己上一次顯示的那張。以前是同一種角色共用，面板的 Iris 看正前方、辦公室的 Iris 看滑鼠，就會互相搶成一直抽動。
-  // n 是第幾次要圖，at 是現在顯示的是第幾次要的；晚到的舊圖不能蓋掉比較新的。沒說 who 的一律當場畫對
-  const slots = {}, show = (o, n, key, img) => { if (n >= o.at) { o.at = n; o.key = key; o.img = img; } return o.img; };
-  const ask = (key, who, args) => { const o = slots[who], l = waiting.get(key); if (l) { l.push([who, o.n, o.same]); return; } if (waiting.size > 24) return; waiting.set(key, [[who, o.n, o.same]]); let n = 0; for (const c of args[0]) n = n * 31 + c.charCodeAt() >>> 0; crew[n % crew.length].postMessage([key, args]); }; // 同一隻固定給同一個執行緒，眨眼才能沿用畫好的張開和閉上；排隊太多就先不排，免得畫出來已經過時
-  function hire() { crew = []; try { for (let i = 0; i < 2; i++) { const w = new Worker('/cast.js'); w.onmessage = ({ data: [key, img] }) => { const l = waiting.get(key) || []; waiting.delete(key); if (!img) return; cache.set(key, img); for (const [who, n, same] of l) if (slots[who].same === same) show(slots[who], n, key, img); }; w.onerror = () => { crew = []; waiting.clear(); }; crew.push(w); } } catch { crew = []; } }
+  // n 是第幾次要圖（所有位置共用一個號碼，位置清掉重來時，晚到的舊圖號碼才不會比新的大），at 是現在顯示的是第幾次要的；晚到的舊圖不能蓋掉比較新的。沒說 who 的一律當場畫對
+  let count = 0; const slots = {}, show = (o, n, key, img) => { if (n >= o.at) { o.at = n; o.key = key; o.img = img; } return o.img; };
+  let heard = 0, fails = 0; const fireAll = () => { for (const w of crew || []) w.terminate?.(); waiting.clear(); crew = null; };
+  const ask = (key, who, args) => { const t = performance.now(); if (!waiting.size) heard = t; else if (t - heard > 4000) { fireAll(); if (++fails > 2) crew = []; return; } // 背景太久沒回應就換一批，換了幾次還是不行就自己畫
+    const o = slots[who], l = waiting.get(key); if (l) { l.push([who, o.n, o.same]); return; } if (waiting.size > 24) return; waiting.set(key, [[who, o.n, o.same]]); let n = 0; for (const c of args[0]) n = n * 31 + c.charCodeAt() >>> 0; crew[n % crew.length].postMessage([key, args]); }; // 同一隻固定給同一個執行緒，眨眼才能沿用畫好的張開和閉上；排隊太多就先不排，免得畫出來已經過時
+  function hire() { crew = []; try { for (let i = 0; i < 2; i++) { const w = new Worker('/cast.js'); w.onmessage = ({ data: [key, img] }) => { heard = performance.now(); fails = 0; const l = waiting.get(key) || []; waiting.delete(key); if (!img) return; cache.set(key, img); for (const [who, n, same] of l) if (slots[who]?.same === same) show(slots[who], n, key, img); }; w.onerror = () => { crew = []; waiting.clear(); }; crew.push(w); } } catch { crew = []; } }
   const outfit = (look, S = season()) => { const [sp, alt] = look.split('~'), i = Math.max(0, KEYS.indexOf(sp)) + (+alt || 0) * 2, [, hats, body, sun] = WEAR[S] || ['', [''], ['none']]; return { i, hat: sp === 'boss' ? '' : hats[i % hats.length], body: body[(i * 3 + (i >> 2)) % body.length], sun }; }; // 誰穿什麼只在這裡決定，畫圖和台詞都來問
   function draw(look, f = 0, blink = false, walk = false, S = season(), view = '', mood = '', act = 0, gaze = null, who = '') {
     let v = blink === true ? LIDS : +blink || 0; if (blink === false && (mood === 'happy' || mood === 'tired')) v = LIDS;
     const [sp, alt] = look.split('~'); if (act) { v = 0; f = act / ACTS * 3.04; } f = step(f, sp, walk); if (view === 'side' && sp === 'muncher') view = ''; // 本來就是側臉
     if (view === 'back') v = 0; if (sp === 'eyeball' && act) gaze ||= gazeOf(act / ACTS); if (sp !== 'eyeball') gaze = null; if (mood === 'happy' && !v || mood === 'tired' && !v) mood = '';
     const key = [look, f, v, +!!walk, S, view, mood, act, gaze].join(), had = cache.get(key), mine = bg && who ? slots[who] ||= { n: 0, at: 0, same: '', img: null } : null;
-    if (mine) { const same = [look, S, view].join(); mine.n++; if (mine.same !== same) { mine.same = same; mine.img = null; } if (had) return show(mine, mine.n, key, had); if (!crew) hire(); if (crew.length && mine.img) { ask(key, who, [look, f, v, walk, S, view, mood, act, gaze]); return mine.img; } } else if (had) return had;
+    if (mine) { const same = [look, S, view].join(); mine.n = ++count; if (mine.same !== same) { mine.same = same; mine.img = null; } if (had) return show(mine, mine.n, key, had); if (!crew) hire(); if (crew.length && mine.img) { ask(key, who, [look, f, v, walk, S, view, mood, act, gaze]); return mine.img; } } else if (had) return had;
     const c = render(key, look, f, v, walk, S, view, mood, act, gaze); cache.set(key, c); return mine ? show(mine, mine.n, key, c) : c;
   }
   // 真的畫一張新的，不記住。背景執行緒只准用這個：圖交出去之後自己手上就變空白，記住了下次會交出空白
@@ -339,8 +341,8 @@ const Cast = (() => {
     x.globalAlpha = G.alpha; for (const [a, b, h, w, e] of G.fx) { x.fillStyle = h; x.fillRect(a, b + PAD, w, e); }
     return c;
   }
-  const live = v => { bg = v; };
+  const live = v => { bg = v; }, drop = who => { delete slots[who]; }, redo = () => { cache.clear(); for (const k in slots) delete slots[k]; }; // drop：人離職了；redo：顯示卡重置，存著的圖都不能用了
   if (typeof importScripts === 'function') onmessage = ({ data: [key, args] }) => { let img = null; try { img = render(key, ...args).transferToImageBitmap(); } catch {} postMessage([key, img], img ? [img] : []); }; // 這裡是背景執行緒
-  return { set keep(n) { room = n; }, draw, live, step, outfit, lunar, gazeOf, slots, wear: WEAR, LIDS, ACTS, lid, high, acts: ACT, season, seasonOf, names: Object.fromEntries(Object.entries(WEAR).map(([k, v]) => [k, v[0]])), kinds: KEYS, get force() { return WEAR[force] ? force : ''; }, set force(v) { force = v; try { v ? localStorage.setItem('season', v) : localStorage.removeItem('season'); } catch {} }, foot: FOOT + PAD, w: N, h: H };
+  return { set keep(n) { room = n; }, drop, redo, draw, live, step, outfit, lunar, gazeOf, slots, wear: WEAR, LIDS, ACTS, lid, high, acts: ACT, season, seasonOf, names: Object.fromEntries(Object.entries(WEAR).map(([k, v]) => [k, v[0]])), kinds: KEYS, get force() { return WEAR[force] ? force : ''; }, set force(v) { force = v; try { v ? localStorage.setItem('season', v) : localStorage.removeItem('season'); } catch {} }, foot: FOOT + PAD, w: N, h: H };
 })();
 if (typeof module !== 'undefined') module.exports = Cast; // 伺服器只用來判斷節慶
