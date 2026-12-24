@@ -17,6 +17,7 @@ async function office(t, PORT, make, code = 'System.Threading.Thread.Sleep(20000
 }
 const lines = (...l) => l.map(x => x + '\n').join('');
 
+const ECHO = `var i=new System.IO.StreamReader(System.Console.OpenStandardInput(),System.Text.Encoding.UTF8);System.IO.File.WriteAllText(bin+"in.txt",i.ReadToEnd());System.Console.WriteLine("{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"structured_output\\":{\\"reply\\":\\"ok\\",\\"asks\\":[],\\"relay\\":[],\\"assignments\\":[{\\"project_id\\":\\"gone\\",\\"title\\":\\"T1\\",\\"brief\\":\\"b\\",\\"report_only\\":false,\\"plan\\":\\"default\\",\\"max_members\\":1}]}}");`; // 把 Iris 收到的整段提示詞存下來
 describe('意外', { concurrency: true, skip: !fs.existsSync(CSC) }, () => {
 test('取消到一半被關掉：之後還原，老闆自己後來改的不能被蓋掉', async t => {
   const o = await office(t, 4881, async ({ data, src, put }) => { const dir = path.join(data, 'backup', 'aaaaaaa1'), { base } = await snap.begin(src, dir); snap.touch(src, dir, 'a.txt'); put('a.txt', lines(1, '員工', 3)); const mark = await snap.seal(src, dir); put('b.txt', '老闆後來改的\n'); put('c.txt', '老闆新增的\n');
@@ -71,9 +72,15 @@ test('還原只收到一部分不能標成已還原；驗收時老闆自己先�
   await o.act('restore', { id: two }); v = await o.view(); assert.equal(v.tasks[1].stage, 'cancelled'); assert.ok(!v.tasks[1].restored); assert.equal(o.get('c.txt'), '老闆\n');
 });
 test('Iris 用選項問、老闆直接打字回：她要看得到題目；分派到不存在的專案要講', async t => {
-  const o = await office(t, 4905, async () => ({ chat: [{ from: 'boss', text: '改報表', at: 1, seen: true }, { from: 'manager', text: '先確認一下', at: 2, asks: [{ question: '日期用哪種', multi: false, options: [{ label: '民國年', note: '' }, { label: '西元年', note: '' }] }] }] }), `var i=new System.IO.StreamReader(System.Console.OpenStandardInput(),System.Text.Encoding.UTF8);System.IO.File.WriteAllText(bin+"in.txt",i.ReadToEnd());System.Console.WriteLine("{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"structured_output\\":{\\"reply\\":\\"ok\\",\\"asks\\":[],\\"relay\\":[],\\"assignments\\":[{\\"project_id\\":\\"gone\\",\\"title\\":\\"T1\\",\\"brief\\":\\"b\\",\\"report_only\\":false,\\"plan\\":\\"default\\",\\"max_members\\":1}]}}");`);
+  const o = await office(t, 4905, async () => ({ chat: [{ from: 'boss', text: '改報表', at: 1, seen: true }, { from: 'manager', text: '先確認一下', at: 2, asks: [{ question: '日期用哪種', multi: false, options: [{ label: '民國年', note: '' }, { label: '西元年', note: '' }] }] }] }), ECHO);
   await o.act('chat', { text: '就第一個' }); const v = await o.until(v => v.chat.some(c => /沒有分派出去/.test(c.text)), '說沒有分派'); assert.match(v.chat.at(-1).text, /T1.*找不到那個專案/); assert.equal(v.tasks.length, 0);
   const got = fs.readFileSync(path.join(o.src, '..', '.local', 'bin', 'in.txt'), 'utf8'); assert.match(got, /日期用哪種.*\(1\) 民國年、\(2\) 西元年/); assert.match(got, /【還沒回】老闆：就第一個/);
+});
+test('老闆說「第二個先做」：成果、計畫、提問列的事，Iris 都要看得到；太舊的不用', async t => {
+  const k = (id, stage, more) => ({ id, projectId: 'p1', title: id, brief: 'x', stage, direct: true, steps: [], feedback: [], files: [], warnings: [], at: 1, ...more });
+  const o = await office(t, 4908, async () => ({ tasks: [k('aaaaaa21', 'done', { doneAt: 1, unsure: ['很久以前的事'] }), k('aaaaaa22', 'done', { doneAt: 2, unsure: ['資料要自己備份', '刪除功能下一版要不要加'] }), k('aaaaaa26', 'done', { doneAt: 3, restored: true, unsure: ['收回的那版'] }), k('aaaaaa27', 'delivery', { clash: { why: ['x'], files: [] }, unsure: ['畫面藏起來的'] }), k('aaaaaa23', 'delivery', { unsure: ['匯出沒實測', ...Array(13).fill('湊數')] }), k('aaaaaa24', 'planReview', { draft: { understanding: 'x', assumptions: ['名稱不能重複'], steps: [], files: [], team: [] } }), k('aaaaaa25', 'question', { asks: [{ question: '日期用哪種', multi: false, options: [] }] })] }), ECHO);
+  await o.act('chat', { text: '第二個先做' }); await o.until(v => v.chat.some(c => /沒有分派出去/.test(c.text)), '回完'); const got = fs.readFileSync(path.join(o.src, '..', '.local', 'bin', 'in.txt'), 'utf8');
+  for (const x of [/\(1\) 資料要自己備份 \(2\) 刪除功能下一版要不要加/, /\(1\) 匯出沒實測/, /\(1\) 名稱不能重複/, /\(1\) 日期用哪種/, /還有 2 條沒列/, /aaaaaa26.*已還原/]) assert.match(got, x); assert.doesNotMatch(got, /很久以前的事|收回的那版|畫面藏起來的/);
 });
 test('沒有變就不重寫硬碟，畫面用不到的不送', async t => {
   const o = await office(t, 4904, async () => ({ tasks: [{ id: 'aaaaaa10', projectId: 'p1', title: 'x', brief: '交代', report: '報告', stage: 'done', direct: true, copy: 'x', files: [{ s: 'M', f: 'a' }], steps: [{ title: '步', instructions: 'i', done: true }], at: Date.now(), doneAt: Date.now() }] })); await wait(600);
