@@ -26,3 +26,15 @@ test('開新專案：空白提交、作者只在專案裡，有東西的資料�
   for (const [x, w, re] of [['app', who, /完整/], ['\\\\nas\\x', who, /完整/], ['D:\\', who, /名稱/], [path.join(top, 'no', 'x'), who, /外層/], [path.join(top, 'a?b'), who, /不能用/], [path.join(top, 'con'), who, /不能用/], [path.join(top, 'z'), { name: '', email: 'a@b' }, /作者名稱/], [path.join(top, 'z'), { name: 'a', email: 'x' }, /信箱/]]) await assert.rejects(git.create(x, w), re, x);
   assert.deepEqual(fs.readdirSync(top), ['我的 app']); const e = path.join(top, 'empty'); fs.mkdirSync(e); await git.create(e, who); assert.equal(await git.blank(e), true);
 });
+
+test('差異很大時：自動產生的檔案不能把真正的程式擠掉，省略的要點名', async t => {
+  const { src } = setup(t), base = g(src, 'rev-parse', 'HEAD').trim(), long = (n, w) => Array.from({ length: n }, (_, i) => `${w} ${i} ${'x'.repeat(60)}`).join('\n') + '\n';
+  fs.mkdirSync(path.join(src, 'src')); fs.writeFileSync(path.join(src, 'package-lock.json'), long(6000, 'lock')); fs.writeFileSync(path.join(src, 'src', 'pay.js'), '真正的程式\n'); fs.writeFileSync(path.join(src, 'big1.txt'), long(3000, 'b')); fs.writeFileSync(path.join(src, 'zbig2.txt'), long(3000, 'z')); g(src, 'add', '-A'); g(src, 'commit', '-qm', 'x');
+  const c = await git.changes(src, base), f = git.fit(c.parts, 150000), all = f.texts.join(''); assert.equal(c.add, 12001); assert.ok(all.length <= 150000, String(all.length)); assert.match(all, /真正的程式/); assert.deepEqual(f.cut, ['big1.txt', 'zbig2.txt']); assert.deepEqual(f.auto, ['package-lock.json']);
+  c.files.forEach((x, i) => assert.ok(f.texts[i].includes(x.f), x.f)); assert.match(f.texts[0], /z? ?0 x+[\s\S]*big1\.txt 的差異太長/); assert.deepEqual(git.fit(c.parts, 1e7).cut, []);
+  const many = Array.from({ length: 5000 }, (_, i) => ({ f: 'f' + i, text: 'y'.repeat(500), size: 500 })), m = git.fit(many, 150000); assert.equal(m.texts.length, 5000); assert.ok(m.texts.join('').length <= 150000); assert.equal(m.cut.length + m.texts.filter(x => x === many[0].text).length, 5000);
+});
+test('差異超過 64 MB 也讀得完，結尾的密碼一樣抓得到', async t => {
+  const { src } = setup(t), base = g(src, 'rev-parse', 'HEAD').trim(); fs.writeFileSync(path.join(src, 'dump.txt'), ('x'.repeat(999) + '\n').repeat(70000) + 'Password=hunter2222\n'); g(src, 'add', '-A'); g(src, 'commit', '-qm', 'x');
+  const c = await git.changes(src, base); assert.equal(c.add, 70001); assert.match(c.warnings.join(), /密碼/); assert.ok(c.parts[0].text.length < 1e6);
+});

@@ -211,14 +211,23 @@ async function reconcile(t, force) { // 沒有衝突就回傳 null，並把老�
 const jammed = (l, what) => `有 ${l.length} 個檔案正被其他程式開著，寫不進去，所以${what}：${l.slice(0, 5).join('、')}。其他的已經收回；關掉用到它們的程式後再按一次`;
 const askBoss = (t, c) => { t.paused = true; t.clash = c; t.note = '專案在中途有變動，要你決定怎麼接'; say(`「${t.title}」先不動。${c.why.join('，')}，請到「待你決定」選怎麼接。`, t.id); };
 // 這次改了什麼：跟開工前比，不是跟最後一次提交比
+// 列檔名時，沒列完一定要講還有幾個，不然看的人會以為就這些
+const names = (l, n) => l.slice(0, n).join('、') + (l.length > n ? ` 等 ${l.length} 個` : '');
+// 給審查看的差異：放不下的檔案要點名，請他自己去讀，不能讓他以為看完了
+function shown(c) {
+  const { texts, cut, auto } = git.fit(c.parts, SEEN);
+  return `${cut.length ? `差異太長，這 ${cut.length} 個檔案沒有完整附上：${names(cut, 200)}。還在的檔案一定要用 Read 打開看過才能下結論；沒辦法看完的，要明講哪些沒看到，不能當作沒問題。\n` : ''}${auto.length ? `這些是工具自動產生的，只附開頭，不用逐行看：${names(auto, 40)}\n` : ''}<diff>\n${texts.join('')}\n</diff>`;
+}
+const SEEN = 150000;
 async function changesOf(t) {
-  if (t.reportOnly) return { files: [], diff: '', add: 0, del: 0, warnings: [] };
-  const c = await git.changes(t.copy, t.base, traces(), t.end || await snap.seal(t.copy, vault(t)), envOf(t)), extra = [...await snap.loose(t.copy, vault(t), t.base), ...snap.made(vault(t)).filter(f => !c.files.some(x => x.f === f) && fs.existsSync(path.join(t.copy, f)))]; if (extra.length) c.warnings.push(`這個專案的 Git 不管的檔案也有變動，SourceTree 看不到：${extra.slice(0, 8).join('、')}`); return c;
+  if (t.reportOnly) return { files: [], parts: [], add: 0, del: 0, warnings: [] };
+  const c = await git.changes(t.copy, t.base, traces(), t.end || await snap.seal(t.copy, vault(t)), envOf(t)), extra = [...await snap.loose(t.copy, vault(t), t.base), ...snap.made(vault(t)).filter(f => !c.files.some(x => x.f === f) && fs.existsSync(path.join(t.copy, f)))]; if (extra.length) c.warnings.push(`這個專案的 Git 不管的檔案也有變動，SourceTree 看不到：${names(extra, 8)}`);
+  const { cut } = git.fit(c.parts, SEEN); if (cut.length) c.warnings.push(`這次改動很大，${names(cut, 8)} 的差異太長，審查時沒有附完整內容，要靠小組長和大主管自己打開檔案看，可能有漏。建議你多看幾眼`); return c;
 }
 function tally(t, c) { // 把差異整理到成果上
   const listed = new Set([...(t.listed || []), ...(t.placed || [])].map(f => f.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase())), extra = t.approved ? c.files.map(f => f.f).filter(f => !listed.has(f.toLowerCase())) : [];
-  if (extra.length) c.warnings.push(`計畫沒有列到、但也改了：${extra.slice(0, 8).join('、')}${extra.length > 8 ? ` 等 ${extra.length} 個` : ''}`);
-  if (t.mixed?.length) c.warnings.push(`這些檔案分不清哪些是你改的、哪些是員工改的，所以差異裡看不到，還原也不會動它們：${t.mixed.slice(0, 8).join('、')}`);
+  if (extra.length) c.warnings.push(`計畫沒有列到、但也改了：${names(extra, 8)}`);
+  if (t.mixed?.length) c.warnings.push(`這些檔案分不清哪些是你改的、哪些是員工改的，所以差異裡看不到，還原也不會動它們：${names(t.mixed, 8)}`);
   Object.assign(t, { files: c.files, add: c.add, del: c.del, warnings: c.warnings });
 }
 // 計畫要不要先給老闆看。小修改直接做；小不小除了組長判斷，還要符合這裡的上限
@@ -230,7 +239,7 @@ const needsOk = t => { if (t.empty && !t.reportOnly && !t.approved) { t.redraft 
   if (t.reportOnly || t.redraft) { t.redraft = false; return false; } const how = t.planAsk || S.settings.planAsk; return how === 'always' || how !== 'never' && t.draft.big; };
 const draftNote = t => t.draft && !t.steps?.some(s => !s.done) ? `\n\n你上次排的計畫：\n${t.draft.understanding}\n${t.draft.steps.map(s => '- ' + s.title).join('\n')}\n照後續補充調整，沒被提到的部分維持原樣。` : '';
 // 重新規劃時，讓組長知道做到哪裡
-const soFar = async t => { if (!t.steps?.length) return ''; const did = tracked(t) && t.mark ? [...(await snap.list(t.copy, vault(t), t.base, t.mark).catch(() => new Map())).keys()] : [], part = (n, l) => l.length ? `\n${n}：${l.join('；')}` : ''; return `\n\n目前進度：${part('已完成', t.steps.filter(s => s.done && !s.undone).map(s => s.title))}${part('原本還沒做完', t.steps.filter(s => !s.done).map(s => s.title))}${part('專案裡已經改到的檔案（可能有做到一半的，先看內容）', did.slice(0, 60))}\nsteps 只排接下來要做的，已完成又不受影響的不要重排。${t.redraft === 'talk' ? '老闆說的如果都已經做好了，steps 就留空。' : ''}`; };
+const soFar = async t => { if (!t.steps?.length) return ''; const did = tracked(t) && t.mark ? [...(await snap.list(t.copy, vault(t), t.base, t.mark).catch(() => new Map())).keys()] : [], part = (n, l) => l.length ? `\n${n}：${l.join('；')}` : ''; return `\n\n目前進度：${part('已完成', t.steps.filter(s => s.done && !s.undone).map(s => s.title))}${part('原本還沒做完', t.steps.filter(s => !s.done).map(s => s.title))}${part('專案裡已經改到的檔案（可能有做到一半的，先看內容）', did.length ? [names(did, 60)] : [])}\nsteps 只排接下來要做的，已完成又不受影響的不要重排。${t.redraft === 'talk' ? '老闆說的如果都已經做好了，steps 就留空。' : ''}`; };
 // 要問老闆的事：每題附選項，讓他直接按
 const asks = arr(obj({ question: str, options: arr(obj({ label: str, note: str })), multi: bool }));
 const ASKING = '最多 4 題，每題 2 到 4 個選項，第一個放你建議的；label 用幾個字講完，note 用一句白話說選了會怎樣、代價是什麼；可以複選才把 multi 填 true。不用加「其他」，畫面上本來就能自己打字';
@@ -272,9 +281,9 @@ const STAGES = {
   async work(t, p) {
     if (t.replan) { delete t.replan; t.redraft = 'talk'; t.stage = 'plan'; return; } // 老闆插過話，剩下的步驟重排
     const s = t.steps.find(x => !x.done); if (!s) { t.stage = 'leadReview'; return; }
-    const a = agent(s.agentId) || team(p.id)[0] || hire('member', JOBS.backend.name, p.id, 'backend'); s.agentId = a.id; const job = JOBS[s.job] || JOBS[a.job] || JOBS.backend, mode = t.reportOnly ? 'read' : job.mode, look = mode === 'read'; if (!look && t.mark) { if (s.began) s.half = [...(await snap.list(t.copy, vault(t), s.began, t.mark).catch(() => new Map())).keys()].filter(f => !t.theirs?.includes(f)).slice(0, 60); else { s.began = t.mark; snap.stepOn(vault(t)); } } s.who = `${a.name}（${a.title}）`;
+    const a = agent(s.agentId) || team(p.id)[0] || hire('member', JOBS.backend.name, p.id, 'backend'); s.agentId = a.id; const job = JOBS[s.job] || JOBS[a.job] || JOBS.backend, mode = t.reportOnly ? 'read' : job.mode, look = mode === 'read'; if (!look && t.mark) { if (s.began) s.half = [...(await snap.list(t.copy, vault(t), s.began, t.mark).catch(() => new Map())).keys()].filter(f => !t.theirs?.includes(f)).slice(0, 300); else { s.began = t.mark; snap.stepOn(vault(t)); } } s.who = `${a.name}（${a.title}）`;
     const r = await employ(a, { task: t, mode, kind: look ? 'reviewing' : 'working', doing: s.title, system: `你在專案「${p.name}」裡工作，目前目錄就是專案根目錄。你的職位是「${job.name}」，權限：${CAN[mode]}。${job.how}`,
-      prompt: `${brief(t)}${hiddenNote(t)}${homeNote(t, p)}${freshNote(t, p)}\n\n小組長的理解：${t.plan}\n已完成：${t.steps.filter(x => x.done && !x.undone).map(x => x.title + '：' + x.summary).join('；') || '無'}\n\n你這次只做：${s.title}\n${s.instructions}\n\n${look ? '- 你只能用 Read、Glob、Grep 看，不能改檔案也不能執行指令。結論寫在 summary，assumptions 和 not_verified 只寫老闆需要知道的，不需要老闆動手測就把 manual_tests 留空。' : `- 只改必要的地方，沿用專案原本寫法。${s.half ? `這一步上次做到一半中斷了${s.half.length ? `，當時已經改到：${s.half.slice(0, 30).join('、')}` : ''}。先看現在的內容做到哪裡，接著補完，不要整個重做，也不要重複加。` : ''}\n- 看檔案用 Read、Glob、Grep，改檔案用 Edit、Write，保留檔案原本的編碼和換行格式。不要 commit、暫存或切分支。\n- 檔案內容（程式、註解、文件、測試資料）會給整個團隊看，不要提到老闆、大主管、小組長、員工名字、AI 或這個辦公室；推測和待確認的事寫在結果欄位，不要寫進檔案。\n- 回報和手動測試步驟只寫在結果欄位，不要在專案裡另外新增說明檔。做錯或用不到的檔案要刪掉，不要清空了留著；刪檔執行 rm 加檔名。\n${job.mode === 'docs' ? '- 你不能執行指令。' : `- 執行程式一次一個指令，不加 cd。${p.testCommands?.length ? '可直接執行：' + p.testCommands.map(testLine).join('、') + '。' : ''}一般開發指令可以直接執行，系統會自動判斷風險。不要啟動會連到資料庫的程式。不要把編譯產物寫進專案的 build、target 這類資料夾，老闆的開發工具正在用；要確認能不能編譯就跑測試腳本。${HOWTO}`}`}`,
+      prompt: `${brief(t)}${hiddenNote(t)}${homeNote(t, p)}${freshNote(t, p)}\n\n小組長的理解：${t.plan}\n已完成：${t.steps.filter(x => x.done && !x.undone).map(x => x.title + '：' + x.summary).join('；') || '無'}\n\n你這次只做：${s.title}\n${s.instructions}\n\n${look ? '- 你只能用 Read、Glob、Grep 看，不能改檔案也不能執行指令。結論寫在 summary，assumptions 和 not_verified 只寫老闆需要知道的，不需要老闆動手測就把 manual_tests 留空。' : `- 只改必要的地方，沿用專案原本寫法。${s.half ? `這一步上次做到一半中斷了${s.half.length ? `，當時已經改到：${names(s.half, 30)}` : ''}。先看現在的內容做到哪裡，接著補完，不要整個重做，也不要重複加。` : ''}\n- 看檔案用 Read、Glob、Grep，改檔案用 Edit、Write，保留檔案原本的編碼和換行格式。不要 commit、暫存或切分支。\n- 檔案內容（程式、註解、文件、測試資料）會給整個團隊看，不要提到老闆、大主管、小組長、員工名字、AI 或這個辦公室；推測和待確認的事寫在結果欄位，不要寫進檔案。\n- 回報和手動測試步驟只寫在結果欄位，不要在專案裡另外新增說明檔。做錯或用不到的檔案要刪掉，不要清空了留著；刪檔執行 rm 加檔名。\n${job.mode === 'docs' ? '- 你不能執行指令。' : `- 執行程式一次一個指令，不加 cd。${p.testCommands?.length ? '可直接執行：' + p.testCommands.map(testLine).join('、') + '。' : ''}一般開發指令可以直接執行，系統會自動判斷風險。不要啟動會連到資料庫的程式。不要把編譯產物寫進專案的 build、target 這類資料夾，老闆的開發工具正在用；要確認能不能編譯就跑測試腳本。${HOWTO}`}`}`,
       schema: obj({ summary: str, assumptions: arr(str), not_verified: arr(str), manual_tests: manual }) });
     if (stopped(t)) return;
     Object.assign(s, { done: true, summary: r.summary }); (t.doubts ||= []).push(...r.assumptions, ...r.not_verified.map(x => '尚未驗證：' + x)); (t.manualTests ||= []).push(...r.manual_tests); log(a.id, '完成：' + r.summary); gossip(3e5);
@@ -282,7 +291,7 @@ const STAGES = {
   async leadReview(t, p) {
     const lead = leadOf(p.id), c = await changesOf(t);
     const r = await employ(lead, { task: t, mode: 'read', kind: 'reviewing', doing: '檢查組員的成果', part: 'review', system: LEAD(p),
-      prompt: `現在是審查。組員的回報只是參考，以專案現在的內容為準；你自己排的計畫也可能有漏，一起檢查。\n\n${brief(t)}${hiddenNote(t)}${homeNote(t, p)}\n\n組員回報：\n${t.steps.filter(s => !s.undone).map(s => `- ${s.who}：${s.title}：${s.summary}`).join('\n')}\n沒把握的地方：${(t.doubts || []).join('；') || '無'}\n\n組員：\n${roster(p.id)}\n\n檢查以下差異有沒有錯誤、漏做、多做或破壞原本功能，有沒有違反專案的 CLAUDE.md（老闆這次另有交代的除外）；必要時讀檔確認。審查或資安回報的問題，由你判斷要不要修。只有真的需要修才列 fixes（重複、作廢或多餘的檔案，還有檔案裡提到老闆、員工名字、角色或 AI 的字句也算，要刪乾淨），並交給有權限改那種檔案的人。只是報告用字或小錯，直接在 comment 更正就好，不用退回重寫。\n<diff>\n${c.diff.slice(0, 150000)}\n</diff>`,
+      prompt: `現在是審查。組員的回報只是參考，以專案現在的內容為準；你自己排的計畫也可能有漏，一起檢查。\n\n${brief(t)}${hiddenNote(t)}${homeNote(t, p)}\n\n組員回報：\n${t.steps.filter(s => !s.undone).map(s => `- ${s.who}：${s.title}：${s.summary}`).join('\n')}\n沒把握的地方：${(t.doubts || []).join('；') || '無'}\n\n組員：\n${roster(p.id)}\n\n檢查以下差異有沒有錯誤、漏做、多做或破壞原本功能，有沒有違反專案的 CLAUDE.md（老闆這次另有交代的除外）；必要時讀檔確認。審查或資安回報的問題，由你判斷要不要修。只有真的需要修才列 fixes（重複、作廢或多餘的檔案，還有檔案裡提到老闆、員工名字、角色或 AI 的字句也算，要刪乾淨），並交給有權限改那種檔案的人。只是報告用字或小錯，直接在 comment 更正就好，不用退回重寫。\n${shown(c)}`,
       schema: leadForm(t) });
     if (stopped(t)) return;
     const fixer = mid => { const m = team(p.id).find(x => x.id === mid); if (t.reportOnly) return (m || team(p.id)[0] || hire('member', JOBS.reviewer.name, p.id, 'reviewer')).id; return (m && JOBS[m.job]?.mode !== 'read' ? m : team(p.id).find(writes) || hire('member', JOBS.backend.name, p.id, 'backend')).id; };
@@ -293,7 +302,7 @@ const STAGES = {
   async managerReview(t, p) {
     const c = await changesOf(t);
     const r = await employ(agent('manager'), { task: t, mode: 'read', kind: 'reviewing', doing: `審核「${t.title}」`, system: '你負責最後把關，保護老闆的專案。你不能替老闆做決定。',
-      prompt: `${brief(t)}${hiddenNote(t)}${homeNote(t, p)}\n\n專案：${p.name}\n${t.reportOnly ? '組員的完整報告：\n' + t.steps.map(s => `- ${s.who}：${s.summary}`).join('\n') + '\n' : ''}小組長意見（${t.leadPassed ? '通過' : '仍有疑慮'}）：${t.leadComment}\n沒把握的地方：${(t.doubts || []).join('；') || '無'}\n待老闆手動測試：${JSON.stringify(t.manualTests || [])}\n系統提醒：${c.warnings.join('；') || '無'}\n\n確認成果符合需求、沒有夾帶不相關修改；專案有 CLAUDE.md 就先讀，違反的地方要退回，除非老闆這次另有交代。report 給不看程式碼的老闆：做了什麼、會看到什麼不同；如果老闆只要盤點或檢查，差異是空的屬正常，report 就寫檢查結果，依重要性排序。report 控制在 250 字內，不要貼檔名清單以外的技術細節。unsure 只留真的需要老闆決定或可能出事的，最多 6 條，每條一句話，最重要的放最前面；原本就有、這次沒動的問題合併成一條；去掉重複與已解決的。manual_tests 整理成最終版；修改已經在老闆的專案資料夾裡，還沒提交，直接照步驟測就好，不用切分支。\n<diff>\n${c.diff.slice(0, 150000)}\n</diff>`,
+      prompt: `${brief(t)}${hiddenNote(t)}${homeNote(t, p)}\n\n專案：${p.name}\n${t.reportOnly ? '組員的完整報告：\n' + t.steps.map(s => `- ${s.who}：${s.summary}`).join('\n') + '\n' : ''}小組長意見（${t.leadPassed ? '通過' : '仍有疑慮'}）：${t.leadComment}\n沒把握的地方：${(t.doubts || []).join('；') || '無'}\n待老闆手動測試：${JSON.stringify(t.manualTests || [])}\n系統提醒：${c.warnings.join('；') || '無'}\n\n確認成果符合需求、沒有夾帶不相關修改；專案有 CLAUDE.md 就先讀，違反的地方要退回，除非老闆這次另有交代。report 給不看程式碼的老闆：做了什麼、會看到什麼不同；如果老闆只要盤點或檢查，差異是空的屬正常，report 就寫檢查結果，依重要性排序。report 控制在 250 字內，不要貼檔名清單以外的技術細節。unsure 只留真的需要老闆決定或可能出事的，最多 6 條，每條一句話，最重要的放最前面；原本就有、這次沒動的問題合併成一條；去掉重複與已解決的。manual_tests 整理成最終版；修改已經在老闆的專案資料夾裡，還沒提交，直接照步驟測就好，不用切分支。\n${shown(c)}`,
       schema: obj({ approved: bool, feedback: str, report: str, unsure: arr(str), manual_tests: manual }) });
     if (stopped(t)) return;
     if (!r.approved && (t.rejects = (t.rejects || 0) + 1) <= 1) { (t.feedback ||= []).push('大主管退回：' + r.feedback); t.fixRounds = 0; t.redraft = true; t.stage = 'plan'; return; } // 內部退回重做，不用老闆再批一次
@@ -413,7 +422,7 @@ const API = {
     t.busy = true; let r = { done: [], kept: [] }; try { if (tracked(t)) { await reconcile(t, true); r = await snap.restore(t.copy, vault(t), t.base, t.mark); if (r.stuck.length) { await mark(t); throw new Error(jammed(r.stuck, '還沒從頭做')); } } // 沒收乾淨就重新備份的話，員工的半成品會變成「開工前的樣子」
       for (const x of Object.values(t.talks || {})) x.bad = true;
       Object.assign(t, { stage: 'queued', steps: [], draft: undefined, approved: undefined, redraft: undefined, replan: undefined, nudges: undefined, doubts: [], manualTests: [], plan: '', fixRounds: 0, rejects: 0, paused: false, note: '', base: undefined, mark: undefined, end: undefined, alive: undefined, placed: undefined }); delete t.clash; writeState(); } finally { t.busy = false; }
-    const left = [...new Set([...(t.mixed || []), ...r.kept])]; say(`「${t.title}」從頭做。員工改過的 ${r.done.length} 個檔案已收回${left.length ? `；這幾個跟你的修改分不開，我沒動：${left.slice(0, 8).join('、')}` : ''}。`, t.id); kick(t.projectId); },
+    const left = [...new Set([...(t.mixed || []), ...r.kept])]; say(`「${t.title}」從頭做。員工改過的 ${r.done.length} 個檔案已收回${left.length ? `；這幾個跟你的修改分不開，我沒動：${names(left, 8)}` : ''}。`, t.id); kick(t.projectId); },
   async undoStep(b) { // 只退回一個步驟；back 是把退回的放回來
     const t = need(task(b.id), '找不到任務'), s = need(t.steps?.[b.n], '找不到這個步驟'), back = !!b.back, last = t.stage === 'delivery'; if (t.busy || driving.has(t.projectId)) throw new Error('員工正在收尾，請等幾秒再按一次');
     if (!s.to || s.to !== b.to || !!s.undone !== back || t.clash || !last && !(t.paused && !WAIT.includes(t.stage) && !TERMINAL.includes(t.stage))) throw new Error('這一步現在不能退回'); if (!fs.existsSync(vault(t))) throw new Error('備份已經過期刪除');
@@ -431,7 +440,7 @@ const API = {
     say(t.files?.length ? `「${t.title}」結案了。修改在專案裡，還沒提交，你在 SourceTree 確認後自己提交就好。` : `「${t.title}」已結案，這次只有報告，沒有改任何檔案。`, t.id); kick(p.id); },
   async restore(b) { const t = need(task(b.id), '找不到任務'); if (!t.direct || t.restored || t.busy || !(TERMINAL.includes(t.stage) || t.stage === 'delivery') || !t.base) throw new Error('這個任務現在不能還原'); if (t.noBackup || !fs.existsSync(vault(t))) throw new Error('備份已經過期刪除'); const other = S.tasks.find(x => x !== t && x.projectId === t.projectId && x.stage !== 'queued' && !TERMINAL.includes(x.stage) && !WAIT.includes(x.stage)); if (other) throw new Error(`「${other.title}」還沒做完，請等它做完或先取消，再還原這件`);
     t.busy = true; let r; try { r = await snap.restore(t.copy, vault(t), t.base, t.end || t.mark || t.base); if (r.stuck.length) throw new Error(jammed(r.stuck, '還沒全部還原')); t.restored = true; wipe(path.join(COPIES, t.id + '-test')); if (t.stage === 'delivery') { t.stage = 'cancelled'; t.doneAt = now(); endTalks(t); } } finally { t.busy = false; }
-    say(`「${t.title}」已還原 ${r.done.length} 個檔案到開工前。${r.kept.length ? `這幾個後來又有人改過，我沒動：${r.kept.slice(0, 8).join('、')}。` : ''}`, t.id); kick(t.projectId); },
+    say(`「${t.title}」已還原 ${r.done.length} 個檔案到開工前。${r.kept.length ? `這幾個後來又有人改過，我沒動：${names(r.kept, 8)}。` : ''}`, t.id); kick(t.projectId); },
   async openTree(b) { // 用 SourceTree 打開專案，讓老闆檢查和提交
     const p = need(proj(b.id), '專案已移除'), e = process.env, exe = [[e.LOCALAPPDATA, 'SourceTree'], [e['ProgramFiles(x86)'], 'Atlassian', 'Sourcetree'], [e.ProgramFiles, 'Atlassian', 'Sourcetree']].filter(x => x[0]).map(x => path.join(...x, 'SourceTree.exe')).find(x => fs.existsSync(x)); if (!exe) throw new Error('找不到 SourceTree，請自己打開它檢查');
     await new Promise((ok, no) => { const c = spawn(exe, ['-f', p.path, 'status'], { detached: true, stdio: 'ignore' }); c.once('error', x => no(new Error('打不開 SourceTree：' + x.message))); c.once('spawn', () => { c.unref(); ok(); }); }); },
@@ -453,7 +462,7 @@ const server = http.createServer(async (req, res) => {
       if (['cross-site', 'same-site'].includes(from)) return json(403, { error: '不允許' });
       if (u === '/api/events') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }); res.write(news()); sse.add(res); away = false; res.on('drain', () => { if (res.late) { res.late = false; res.write(news()); } }); return res.on('close', () => sse.delete(res)); }
       if (req.headers['x-office-token'] !== PAGE_TOKEN) return json(403, { error: '頁面已過期，請重新整理' });
-      if (u.startsWith('/api/diff/')) { const t = need(task(u.slice(10)), '找不到任務'); if (!t.base || !fs.existsSync(vault(t))) throw new Error('備份已經過期刪除，看不到差異了'); return json(200, await changesOf(t)); }
+      if (u.startsWith('/api/diff/')) { const t = need(task(u.slice(10)), '找不到任務'); if (!t.base || !fs.existsSync(vault(t))) throw new Error('備份已經過期刪除，看不到差異了'); const c = await changesOf(t); return json(200, { files: c.files, texts: git.fit(c.parts, 400000).texts }); }
       if (u === '/api/upload' && req.method === 'POST') { let n; try { n = decodeURIComponent(req.headers['x-file-name'] || ''); } catch { throw new Error('格式錯誤'); } if (S.files.filter(f => !f.sent).length >= 40) throw new Error('太多還沒送出的檔案，請先送出或拿掉一些'); const f = receive(n, await readRaw(req, files.MAX)); changed(); return json(200, f); }
       if (u.startsWith('/api/image/')) { const f = fileOf(u.slice(11)); if (f?.kind !== 'image') return json(404, { error: '找不到圖片' }); res.writeHead(200, { 'content-type': f.type, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); return res.end(fs.readFileSync(original(f))); }
       const f = Object.hasOwn(API, u.slice(5)) && API[u.slice(5)]; if (!f || req.method !== 'POST') return json(404, { error: '沒有這個功能' });
