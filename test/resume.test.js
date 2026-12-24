@@ -48,7 +48,7 @@ const FAKE = String.raw`const fs = require('fs'), path = require('path'), a = pr
 const make = s => s.enum ? s.enum[0] : s.type === 'string' ? '測試' : s.type === 'boolean' ? true : s.type === 'integer' ? 1 : s.type === 'array' ? [] : Object.fromEntries(Object.entries(s.properties).map(([k, x]) => [k, make(x)]));
 const edit = f => new Promise(ok => { const x = JSON.parse(fs.readFileSync(v('--settings'), 'utf8')).hooks.PreToolUse[0].hooks[0], p = require('child_process').spawn(x.command, x.args, { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true }); let o = ''; p.stdout.on('data', d => o += d).on('end', () => ok(o)); p.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(process.cwd(), f), old_string: 'a', new_string: 'b' } })); });
 let prompt = ''; process.stdin.on('data', d => prompt += d).on('end', async () => { const r = make(schema), say = o => console.log(JSON.stringify(o));
-  if (P.team) Object.assign(r, { status: 'ready', team: [{ key: 'a', job: 'backend', existing_id: '' }], steps: [{ member: 'a', title: '改檔案', instructions: 'x' }] });
+  if (P.team) Object.assign(r, { status: 'ready', team: [{ key: 'a', job: 'backend', existing_id: '' }], steps: [{ member: 'a', title: '改檔案', instructions: 'x' }], ...(how === 'big' ? { small: false, files: ['a.txt'], understanding: prompt.includes('你上次排的計畫') && prompt.includes('改短一點') ? '第二版' : '第一版' } : {}) });
   else if (P.manual_tests && P.summary) { fs.appendFileSync(path.join(home, 'prompts.txt'), prompt + '\n=====\n'); await edit('a.txt'); await edit('new.txt'); const s = fs.readFileSync('a.txt', 'utf8'); if (!s.includes('員工')) fs.writeFileSync('a.txt', s.replace('2\n', '員工\n')); fs.writeFileSync('new.txt', '員工\n');
     if (how === 'limit') { say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600, rateLimitType: 'five_hour' } }); say({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your session limit", usage: {} }); return; }
     if (how === 'hang') { fs.writeFileSync(path.join(home, 'pid.txt'), String(process.pid)); await new Promise(r => setTimeout(r, 60000)); } }
@@ -79,6 +79,13 @@ test('額度用完接著做；退回前老闆改了同一個檔案', async t => 
   // 2. 退回修改前，老闆自己改了同一個檔案：先問；選接著做，老闆的留著，還原也不蓋掉
   put('a.txt', get('a.txt').replace('8\n', '老闆\n')); await act('reject', { id: 'aaaaaaa1', text: '再改' }); x = await until('aaaaaaa1', x => x.clash); assert.deepEqual(x.clash.files, ['a.txt']); assert.match(await act('resume', { id: 'aaaaaaa1' }), /待你決定/);
   await act('resume', { id: 'aaaaaaa1', keep: true }); await until('aaaaaaa1', x => x.stage === 'delivery'); await act('restore', { id: 'aaaaaaa1' }); assert.equal(get('a.txt'), lines([8, '老闆'])); assert.equal(get('b.txt'), '老闆\n'); assert.equal(get('new.txt'), null);
+});
+test('較大的修改先給老闆看計畫，同意才動工', async t => {
+  const { how, prompts, open, see, until, act, g, put, get } = await office(t, 4892); let x; how('big'); await open(); await act('resume', { id: 'aaaaaaa1' });
+  x = await until('aaaaaaa1', x => x.stage === 'planReview'); assert.equal(x.draft.understanding, '第一版'); assert.equal(g('status', '--porcelain'), ''); assert.throws(prompts);
+  await act('planChange', { id: 'aaaaaaa1', text: '改短一點' }); x = await until('aaaaaaa1', x => x.stage === 'planReview' && x.draft.understanding === '第二版'); assert.equal(g('status', '--porcelain'), ''); put('b.txt', '老闆\n');
+  await act('planOk', { id: 'aaaaaaa1' }); x = await until('aaaaaaa1', x => x.stage === 'delivery'); assert.deepEqual(x.files.map(f => f.f), ['a.txt', 'new.txt'], '等計畫時老闆改的不能算進來'); assert.ok(x.warnings.some(w => /計畫沒有列到.*new\.txt/.test(w) && !w.includes('a.txt'))); assert.match(await act('planOk', { id: 'aaaaaaa1' }), /已經處理過/);
+  await act('accept', { id: 'aaaaaaa1' }); await act('settings', { planAsk: 'never' }); await act('resume', { id: 'aaaaaaa2' }); x = await until('aaaaaaa2', x => x.stage === 'delivery' || x.stage === 'planReview'); assert.equal(x.stage, 'delivery'); assert.equal(x.approved, undefined);
 });
 test('突然關掉、從頭做、切分支、存檔壞掉', async t => {
   const { data, top, how, open, crash, see, until, act, call, g, put, get, pid } = await office(t, 4894); let x; await open();

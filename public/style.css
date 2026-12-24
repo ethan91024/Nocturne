@@ -83,3 +83,4 @@ pre{max-height:300px;overflow:auto;margin:8px 0 0;padding:12px 14px;background:#
 @media(max-width:640px){h1 small{display:none}main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,44fr) minmax(0,56fr)}.diff{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.files{max-height:120px}}
 @media(max-height:560px),(max-width:640px) and (max-height:860px){#deskBox{display:none}}@media(max-height:520px){#chatIn{height:44px;min-height:44px}#chatForm{padding:6px 10px}nav button{padding:6px 4px 8px}}
 @media(max-width:640px){#status{visibility:hidden}header{gap:6px;padding:0 8px}header button{padding:4px 8px 6px}#win{margin-left:0}#win button{width:32px}}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 14px;align-items:start}
