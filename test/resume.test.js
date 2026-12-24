@@ -1,6 +1,6 @@
 // 做到一半停下來再接著做：額度用完、突然關掉、老闆中途改檔或切分支。用假的 Claude，不花額度。
 const test = require('node:test'), { describe } = test, assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
-const snap = require('../lib/snap'), { failure, sweep } = require('../lib/claude');
+const snap = require('../lib/snap'), { failure, sweep, MARK } = require('../lib/claude');
 const CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe';
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -34,7 +34,7 @@ test('突然關掉：關掉前改的算員工的；之後改的算老闆的；�
   fs.rmSync(path.join(dir, 'shell.txt')); await snap.seal(src, dir); snap.touch(src, dir, 'a.txt'); c = await snap.compare(src, dir, base, mark, alive); assert.deepEqual(c.unsure, ['a.txt']);
 });
 test('清理殘留：只收命令列裡有自己資料夾的程序', async () => {
-  const mine = path.join(os.tmpdir(), 'office-sweep-' + process.pid, 'hook-settings.json'), run = x => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', x], { stdio: 'ignore', windowsHide: true }), a = run(mine), b = run('別的 Claude'); await wait(500);
+  const mine = MARK(path.join(os.tmpdir(), 'office-sweep-' + process.pid)), run = x => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', x], { stdio: 'ignore', windowsHide: true }), a = run(mine + '-own.json'), b = run('別的 Claude'); await wait(500);
   try { assert.equal(await sweep(mine, path.join(os.tmpdir(), 'office-none-' + process.pid), Date.now() - 60000), 0, '開門之後才開工的不能收'); assert.equal(await sweep(mine, path.join(os.tmpdir(), 'office-none-' + process.pid)), 1); await wait(300); assert.ok(a.exitCode !== null || a.signalCode); assert.ok(alive(b.pid)); } finally { a.kill(); b.kill(); }
 });
 test('停下來的原因說得清楚，員工寫的字不會誤判', () => {
@@ -93,6 +93,7 @@ test('較大的修改先給老闆看計畫，同意才動工', async t => {
   x = await until('aaaaaaa1', x => x.stage === 'planReview'); assert.equal(x.draft.understanding, '第一版'); assert.equal(g('status', '--porcelain'), ''); assert.throws(prompts);
   await act('planChange', { id: 'aaaaaaa1', text: '改短一點' }); x = await until('aaaaaaa1', x => x.stage === 'planReview' && x.draft.understanding === '第二版'); assert.equal(g('status', '--porcelain'), ''); put('b.txt', '老闆\n');
   await act('planOk', { id: 'aaaaaaa1' }); x = await until('aaaaaaa1', x => x.stage === 'delivery'); assert.deepEqual(x.files.map(f => f.f), ['a.txt', 'new.txt'], '等計畫時老闆改的不能算進來'); assert.ok(x.warnings.some(w => /計畫沒有列到.*new\.txt/.test(w) && !w.includes('a.txt'))); assert.match(await act('planOk', { id: 'aaaaaaa1' }), /已經處理過/);
+  await act('reject', { id: 'aaaaaaa1', text: '再調一下' }); await until('aaaaaaa1', x => x.stage === 'planReview'); await act('planOk', { id: 'aaaaaaa1' }); x = await until('aaaaaaa1', x => x.stage === 'delivery'); assert.ok(!x.warnings.some(w => /計畫沒有列到/.test(w)), '退回前老闆看過的檔案不能再說沒列到');
   await act('accept', { id: 'aaaaaaa1' }); await act('settings', { planAsk: 'never' }); await act('resume', { id: 'aaaaaaa2' }); x = await until('aaaaaaa2', x => x.stage === 'delivery' || x.stage === 'planReview'); assert.equal(x.stage, 'delivery'); assert.equal(x.approved, undefined);
 });
 test('選項回答；做到一半插話；叫停重排', async t => {

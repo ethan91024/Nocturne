@@ -36,3 +36,9 @@ test('專案的 Git 內容不見了，照樣還原；同時做兩件事或留下
   const { src, dir, put, get } = setup(t), { base } = await snap.begin(src, dir); assert.ok(!fs.existsSync(path.join(dir, 'git/objects/info/alternates'))); fs.writeFileSync(path.join(dir, 'git/index.lock'), ''); put('a.txt', '改\r\n');
   const [end] = await Promise.all([snap.seal(src, dir), snap.mirror(src, dir, path.join(dir, '..', 'm')), snap.seal(src, dir)]); fs.renameSync(path.join(src, '.git/objects'), path.join(src, '.git/gone')); await snap.restore(src, dir, base, end); assert.equal(get('a.txt'), 'one\r\n');
 });
+test('還原收掉變空的資料夾，但不碰資料夾連結和它外面的東西', async t => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'snap-link-')), src = path.join(top, 'src'), out = path.join(top, 'out'), dir = path.join(top, 'b'), g = (...a) => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@x', ...a], { cwd: src, stdio: 'pipe' }); t.after(() => fs.rmSync(top, { recursive: true, force: true, maxRetries: 5 }));
+  fs.mkdirSync(path.join(out, 'in'), { recursive: true }); fs.mkdirSync(src); fs.writeFileSync(path.join(src, 'a.txt'), '1'); g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'x'); fs.symlinkSync(out, path.join(src, 'link'), 'junction');
+  const { base } = await snap.begin(src, dir), put = f => { snap.touch(src, dir, f); fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), 'x'); }; put('new/deep/a.js'); put('link/in/b.js'); const end = await snap.seal(src, dir); await snap.restore(src, dir, base, end);
+  assert.ok(!fs.existsSync(path.join(src, 'new'))); assert.ok(fs.lstatSync(path.join(src, 'link')).isSymbolicLink(), '連結不能不見'); assert.ok(fs.existsSync(path.join(out, 'in')), '連結外面的資料夾不能刪');
+});
