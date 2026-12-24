@@ -49,6 +49,11 @@ test('Claude 一直沒照格式回報：只看不改的自動再試一次，還�
   await o.act('resume', { id: 'aaaaaaa8' }); const v = await o.until(v => v.tasks[0].paused && v.tasks[0].note.includes('遇到問題'), '停下來'); assert.match(v.tasks[0].note, /沒有照格式回報。按「繼續」/); assert.doesNotMatch(v.tasks[0].note, /error_/);
   assert.equal(fs.readFileSync(path.join(o.src, '..', '.local', 'bin', 'n.txt'), 'utf8'), 'xx');
 });
+test('在別的分支按還原：不能什麼都沒收就標成已還原，切回去要還能收', async t => {
+  const id = 'aaaaaaa9', o = await office(t, 4902, async ({ data, src, put, g }) => { g('checkout', '-qb', 'work'); const dir = path.join(data, 'backup', id), { base } = await snap.begin(src, dir); snap.touch(src, dir, 'a.txt'); put('a.txt', lines(1, '員工', 3)); const end = await snap.seal(src, dir); g('stash', '-q'); g('checkout', '-q', 'main');
+    return { tasks: [{ id, projectId: 'p1', title: 'x', brief: 'x', stage: 'done', direct: true, copy: src, base, mark: end, end, branch: 'work', files: [{ s: 'M', f: 'a.txt' }], steps: [], feedback: [], at: Date.now(), doneAt: Date.now() }] }; });
+  assert.match(await o.act('restore', { id }), /work 分支做的，你現在在 main/); assert.ok(!o.saved().tasks[0].restored); o.g('checkout', '-q', 'work'); o.put('a.txt', lines(1, '員工', 3)); assert.match(await o.act('restore', { id }), /ok/); assert.equal(o.get('a.txt'), lines(1, 2, 3));
+});
 test('專案資料夾不見了：停下來說清楚，還是能取消和移除', async t => {
   const o = await office(t, 4899, ({ data }) => ({ tasks: [{ id: 'aaaaaaa1', projectId: 'p1', title: 'x', brief: 'x', stage: 'queued', paused: true, copy: path.join(data, 'copies', 'aaaaaaa1'), steps: [], feedback: [], at: Date.now() }] })); fs.renameSync(o.src, o.src + '2');
   await o.act('resume', { id: 'aaaaaaa1' }); const v = await o.until(v => v.tasks[0].paused, '要停下來'); assert.match(v.tasks[0].note, /找不到|不見/); assert.match(v.tasks[0].note, /資料夾/); await o.act('cancel', { id: 'aaaaaaa1' }); assert.match(await o.act('removeProject', { id: 'p1' }), /ok/);
