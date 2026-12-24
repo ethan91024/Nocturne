@@ -82,6 +82,11 @@ test('老闆說「第二個先做」：成果、計畫、提問列的事，Iris 
   await o.act('chat', { text: '第二個先做' }); await o.until(v => v.chat.some(c => /沒有分派出去/.test(c.text)), '回完'); const got = fs.readFileSync(path.join(o.src, '..', '.local', 'bin', 'in.txt'), 'utf8');
   for (const x of [/\(1\) 資料要自己備份 \(2\) 刪除功能下一版要不要加/, /\(1\) 匯出沒實測/, /\(1\) 名稱不能重複/, /\(1\) 日期用哪種/, /還有 2 條沒列/, /aaaaaa26.*已還原/]) assert.match(got, x); assert.doesNotMatch(got, /很久以前的事|收回的那版|畫面藏起來的/);
 });
+test('老闆問進度：Iris 要知道做到哪一步，暫停時不能說正在做', async t => {
+  const o = await office(t, 4910, async () => ({ tasks: [{ id: 'aaaaaa31', projectId: 'p1', title: '改報表', brief: 'x', stage: 'work', direct: true, paused: true, note: '你按了暫停', steps: [{ title: '改日期格式', done: true }, { title: '加上顏色', done: true, undone: true }, { title: '補測試' }, { title: '寫說明' }], feedback: [], files: [], at: 1 }] }), ECHO);
+  await o.act('chat', { text: '進度如何' }); await o.until(v => v.chat.some(c => /沒有分派出去/.test(c.text)), '回完'); const got = fs.readFileSync(path.join(o.src, '..', '.local', 'bin', 'in.txt'), 'utf8').split('對話紀錄：')[0];
+  assert.match(got, /暫停，你按了暫停\n  做完：改日期格式；還沒做：補測試、寫說明；老闆退回的：加上顏色/); assert.doesNotMatch(got, /正在做/);
+});
 test('沒有變就不重寫硬碟，畫面用不到的不送', async t => {
   const o = await office(t, 4904, async () => ({ tasks: [{ id: 'aaaaaa10', projectId: 'p1', title: 'x', brief: '交代', report: '報告', stage: 'done', direct: true, copy: 'x', files: [{ s: 'M', f: 'a' }], steps: [{ title: '步', instructions: 'i', done: true }], at: Date.now(), doneAt: Date.now() }] })); await wait(600);
   const v = (await o.view()).tasks[0], k = o.saved().tasks[0]; assert.deepEqual([v.report, v.files.length, v.steps[0].title, v.brief, v.steps[0].instructions], ['報告', 1, '步', undefined, undefined]); assert.deepEqual([k.brief, k.steps[0].instructions], ['交代', 'i']);

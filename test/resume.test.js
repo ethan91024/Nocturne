@@ -129,7 +129,7 @@ test('突然關掉、從頭做、切分支、存檔壞掉', async t => {
   // 3. 突然被關掉：不留程序；重開後不自動做；之後改同一個檔案會問；從頭做會收回員工的、留下老闆的
   how('hang'); await act('resume', { id: 'aaaaaaa2' }); const left = await pid(); assert.ok(left); await noted('aaaaaaa2'); await crash(); t.diagnostic('剛被強制關掉時，員工程序還在：' + alive(left));
   await wait(3500); put('a.txt', get('a.txt').replace('5\n', '老闆又改\n')); await open(); for (let i = 0; i < 100 && alive(left); i++) await wait(100); assert.ok(!alive(left), '上次留下的程序要收掉');
-  x = await see('aaaaaaa2'); assert.ok(x.paused); assert.match(x.note, /先比對/); how('ok'); await act('resume', { id: 'aaaaaaa2' }); x = await until('aaaaaaa2', x => x.clash); assert.deepEqual(x.clash.files, ['a.txt']);
+  x = await see('aaaaaaa2'); assert.ok(x.paused); assert.match(x.note, /上次關門時還沒做完.*按「繼續」/); how('ok'); await act('resume', { id: 'aaaaaaa2' }); x = await until('aaaaaaa2', x => x.clash); assert.deepEqual(x.clash.files, ['a.txt']);
   how('limit'); await act('redo', { id: 'aaaaaaa2' }); x = await until('aaaaaaa2', x => x.paused && x.steps.length); assert.equal(get('a.txt'), lines([2, '員工'], [5, '老闆又改'], [8, '老闆'])); await act('cancel', { id: 'aaaaaaa2' }); await act('restore', { id: 'aaaaaaa2' }); assert.equal(get('a.txt'), lines([5, '老闆又改'], [8, '老闆'])); assert.equal(get('new.txt'), null);
   g('add', '-A'); g('commit', '-qm', '老闆提交3');
 

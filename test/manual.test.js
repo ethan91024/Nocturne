@@ -8,3 +8,11 @@ test('模型版本和測試 port 跟程式一樣', () => {
   const v = read('lib/claude.js').match(/claude-opus-(\d+)-(\d+)/), said = read('docs/manual.md').match(/預設用 Opus (\d+)\.(\d+)/); assert.deepEqual([said[1], said[2]], [v[1], v[2]]);
   const used = fs.readdirSync(__dirname).filter(f => f !== 'manual.test.js').flatMap(f => all(read('test/' + f), /(?:PORT = |office\(t, )(\d{4})/g)).map(Number), ok = read('CLAUDE.md').match(/測試固定使用 port (\d+) 到 (\d+)、(\d+) 到 (\d+)/).slice(1).map(Number); assert.deepEqual(used.filter((p, i) => used.indexOf(p) !== i), [], '測試會同時跑，port 不能重複'); for (const p of used) assert.ok(p >= ok[0] && p <= ok[1] || p >= ok[2] && p <= ok[3], 'CLAUDE.md 沒寫到 port ' + p);
 });
+test('系統說的話要簡短，不能一大坨', () => {
+  const long = []; for (const f of ['server.js', 'public/app.js', 'lib/git.js', 'lib/snap.js', 'lib/files.js', 'lib/runner.js']) read(f).split('\n').forEach((l, n) => { for (const x of all(l, /(?:say\(|toast\(|new Error\(|warnings\.push\(|why = |note = |note: |confirmBox\('[^']+', )(`(?:[^`$]|\$\{[^{}`]*\}|\$)*`|'[^']*')/g)) { const t = x.slice(1, -1).replace(/\$\{[^{}]*\}/g, 'XX'); if (t.length > 80) long.push(`${f}:${n + 1}（${t.length} 字）${t}`); } }); assert.deepEqual(long, []);
+});
+test('員工在做什麼要說對：真的跑測試才說在跑測試', () => {
+  const short = new Function('path', read('server.js').split('\n').find(l => l.startsWith('const short =')) + '; return short;')(path), say = (command, description) => short('Bash', { command, description }, root);
+  for (const c of ['npm test', 'npm run test', 'node --test', 'python -m pytest -q', './gradlew.bat clean test', 'dotnet test']) assert.equal(say(c), '在跑測試', c);
+  for (const c of ['rm test/a.js', 'cat test.txt', 'git diff test']) assert.equal(say(c), '在執行指令', c); assert.equal(say('npm run build', '確認能不能編譯'), '確認能不能編譯');
+});
