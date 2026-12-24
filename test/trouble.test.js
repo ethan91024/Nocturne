@@ -24,6 +24,14 @@ test('取消到一半被關掉：之後還原，老闆自己後來改的不能�
   const v = await o.until(v => v.tasks[0].files?.length, '要列出改到一半的檔案，老闆才有還原的按鈕可以按'); assert.deepEqual(v.tasks[0].files.map(f => f.f), ['a.txt']);
   assert.match(await o.act('restore', { id: 'aaaaaaa1' }), /ok/); assert.equal(o.get('a.txt'), lines(1, 2, 3)); assert.equal(o.get('b.txt'), '老闆後來改的\n'); assert.equal(o.get('c.txt'), '老闆新增的\n');
 });
+test('從頭做、還原時有檔案收不回來：要停下來說清楚，不能重新備份或標成已還原；關掉那個程式再按一次就好', async t => {
+  const id = 'aaaaaaa7', o = await office(t, 4900, async ({ data, src, put }) => { const dir = path.join(data, 'backup', id), { base } = await snap.begin(src, dir); for (const f of ['a.txt', 'b.txt']) { snap.touch(src, dir, f); put(f, '員工\n'); } const mark = await snap.seal(src, dir);
+    return { tasks: [{ id, projectId: 'p1', title: 'x', brief: 'x', stage: 'work', paused: true, direct: true, copy: src, base, mark, branch: 'main', steps: [{ title: 'x' }], feedback: [], at: Date.now() }] }; });
+  const base = (await o.view()).tasks[0].base ?? o.saved().tasks[0].base, hold = () => { const p = spawn('powershell', ['-NoProfile', '-c', `$s=[IO.File]::Open('${path.join(o.src, 'b.txt')}','Open','Read','Read');'ok';[void][Console]::In.ReadLine();$s.Close()`], { windowsHide: true }); t.after(() => p.kill()); return new Promise(ok => p.stdout.once('data', () => ok(() => new Promise(r => { p.once('exit', r); p.stdin.end('\n'); })))); };
+  let free = await hold(); assert.match(await o.act('redo', { id }), /b\.txt.*關掉/); await wait(400); let k = o.saved().tasks[0]; assert.deepEqual([k.stage, k.paused, k.base], ['work', true, base]); assert.equal(o.get('a.txt'), lines(1, 2, 3));
+  await o.act('cancel', { id }); await o.until(v => !v.tasks[0].busy && v.tasks[0].stage === 'cancelled', '取消'); assert.match(await o.act('restore', { id }), /b\.txt.*關掉/); assert.ok(!o.saved().tasks[0].restored);
+  await free(); assert.match(await o.act('restore', { id }), /ok/); assert.equal(o.get('b.txt'), '原本\n');
+});
 test('跟 Iris 說到一半被關掉：重開後要說沒回到，不能當作已經回過', async t => {
   const o = await office(t, 4882, () => ({})); await o.act('chat', { text: '幫我看報表' }); await o.until(v => v.managerBusy, '開始回'); await wait(700); await o.crash(); await o.open();
   const c = (await o.view()).chat, mine = c.find(x => x.from === 'boss'); assert.ok(!mine.seen, '還沒回的不能標成看過'); assert.equal(c.at(-1).from, 'manager'); assert.match(c.at(-1).text, /還沒回/);

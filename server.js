@@ -208,11 +208,12 @@ async function reconcile(t, force) { // 沒有衝突就回傳 null，並把老�
   t.branch = g.branch; const p = proj(t.projectId); if (p) t.hidden = secretList(p.home || p.path); await mark(t); writeState();
   return null;
 }
+const jammed = (l, what) => `有 ${l.length} 個檔案正被其他程式開著，寫不進去，所以${what}：${l.slice(0, 5).join('、')}。其他的已經收回；關掉用到它們的程式後再按一次`;
 const askBoss = (t, c) => { t.paused = true; t.clash = c; t.note = '專案在中途有變動，要你決定怎麼接'; say(`「${t.title}」先不動。${c.why.join('，')}，請到「待你決定」選怎麼接。`, t.id); };
 // 這次改了什麼：跟開工前比，不是跟最後一次提交比
 async function changesOf(t) {
   if (t.reportOnly) return { files: [], diff: '', add: 0, del: 0, warnings: [] };
-  const c = await git.changes(t.copy, t.base, traces(), t.end || await snap.seal(t.copy, vault(t)), envOf(t)), extra = await snap.loose(t.copy, vault(t), t.base); if (extra.length) c.warnings.push(`沒進 Git 的檔案也有變動，SourceTree 看不到：${extra.slice(0, 8).join('、')}`); return c;
+  const c = await git.changes(t.copy, t.base, traces(), t.end || await snap.seal(t.copy, vault(t)), envOf(t)), extra = [...await snap.loose(t.copy, vault(t), t.base), ...snap.made(vault(t)).filter(f => !c.files.some(x => x.f === f) && fs.existsSync(path.join(t.copy, f)))]; if (extra.length) c.warnings.push(`這個專案的 Git 不管的檔案也有變動，SourceTree 看不到：${extra.slice(0, 8).join('、')}`); return c;
 }
 function tally(t, c) { // 把差異整理到成果上
   const listed = new Set([...(t.listed || []), ...(t.placed || [])].map(f => f.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase())), extra = t.approved ? c.files.map(f => f.f).filter(f => !listed.has(f.toLowerCase())) : [];
@@ -409,7 +410,7 @@ const API = {
   resume(b) { const t = need(task(b.id), '找不到任務'); if (driving.has(t.projectId)) throw new Error('員工正在收尾，請等幾秒再按一次'); if (!t.paused || t.busy) return; if (t.clash) { if (!b.keep) throw new Error('請先到「待你決定」選怎麼接'); t.force = t.clash.sig; delete t.clash; } t.paused = false; kick(t.projectId); },
   async redo(b) { // 把員工改的收回去，從頭做；老闆自己改的留著
     const t = need(task(b.id), '找不到任務'); if (!t.paused || t.busy || TERMINAL.includes(t.stage)) throw new Error('這個任務現在不能重做'); if (driving.has(t.projectId)) throw new Error('員工正在收尾，請等幾秒再按一次');
-    t.busy = true; let r = { done: [], kept: [] }; try { if (tracked(t)) { await reconcile(t, true); r = await snap.restore(t.copy, vault(t), t.base, t.mark); }
+    t.busy = true; let r = { done: [], kept: [] }; try { if (tracked(t)) { await reconcile(t, true); r = await snap.restore(t.copy, vault(t), t.base, t.mark); if (r.stuck.length) { await mark(t); throw new Error(jammed(r.stuck, '還沒從頭做')); } } // 沒收乾淨就重新備份的話，員工的半成品會變成「開工前的樣子」
       for (const x of Object.values(t.talks || {})) x.bad = true;
       Object.assign(t, { stage: 'queued', steps: [], draft: undefined, approved: undefined, redraft: undefined, replan: undefined, nudges: undefined, doubts: [], manualTests: [], plan: '', fixRounds: 0, rejects: 0, paused: false, note: '', base: undefined, mark: undefined, end: undefined, alive: undefined, placed: undefined }); delete t.clash; writeState(); } finally { t.busy = false; }
     const left = [...new Set([...(t.mixed || []), ...r.kept])]; say(`「${t.title}」從頭做。員工改過的 ${r.done.length} 個檔案已收回${left.length ? `；這幾個跟你的修改分不開，我沒動：${left.slice(0, 8).join('、')}` : ''}。`, t.id); kick(t.projectId); },
@@ -429,7 +430,7 @@ const API = {
   async accept(b) { const t = need(task(b.id), '找不到任務'), p = need(proj(t.projectId), '專案已移除'); if (t.stage !== 'delivery' || t.busy) throw new Error('這個任務現在不能結案'); t.stage = 'done'; t.doneAt = now(); wipe(path.join(COPIES, t.id + '-test')); if (t.files?.length) S.partyAt = now(); endTalks(t);
     say(t.files?.length ? `「${t.title}」結案了。修改在專案裡，還沒提交，你在 SourceTree 確認後自己提交就好。` : `「${t.title}」已結案，這次只有報告，沒有改任何檔案。`, t.id); kick(p.id); },
   async restore(b) { const t = need(task(b.id), '找不到任務'); if (!t.direct || t.restored || t.busy || !(TERMINAL.includes(t.stage) || t.stage === 'delivery') || !t.base) throw new Error('這個任務現在不能還原'); if (t.noBackup || !fs.existsSync(vault(t))) throw new Error('備份已經過期刪除'); const other = S.tasks.find(x => x !== t && x.projectId === t.projectId && x.stage !== 'queued' && !TERMINAL.includes(x.stage) && !WAIT.includes(x.stage)); if (other) throw new Error(`「${other.title}」還沒做完，請等它做完或先取消，再還原這件`);
-    t.busy = true; let r; try { r = await snap.restore(t.copy, vault(t), t.base, t.end || t.mark || t.base); t.restored = true; wipe(path.join(COPIES, t.id + '-test')); if (t.stage === 'delivery') { t.stage = 'cancelled'; t.doneAt = now(); endTalks(t); } } finally { t.busy = false; }
+    t.busy = true; let r; try { r = await snap.restore(t.copy, vault(t), t.base, t.end || t.mark || t.base); if (r.stuck.length) throw new Error(jammed(r.stuck, '還沒全部還原')); t.restored = true; wipe(path.join(COPIES, t.id + '-test')); if (t.stage === 'delivery') { t.stage = 'cancelled'; t.doneAt = now(); endTalks(t); } } finally { t.busy = false; }
     say(`「${t.title}」已還原 ${r.done.length} 個檔案到開工前。${r.kept.length ? `這幾個後來又有人改過，我沒動：${r.kept.slice(0, 8).join('、')}。` : ''}`, t.id); kick(t.projectId); },
   async openTree(b) { // 用 SourceTree 打開專案，讓老闆檢查和提交
     const p = need(proj(b.id), '專案已移除'), e = process.env, exe = [[e.LOCALAPPDATA, 'SourceTree'], [e['ProgramFiles(x86)'], 'Atlassian', 'Sourcetree'], [e.ProgramFiles, 'Atlassian', 'Sourcetree']].filter(x => x[0]).map(x => path.join(...x, 'SourceTree.exe')).find(x => fs.existsSync(x)); if (!exe) throw new Error('找不到 SourceTree，請自己打開它檢查');
