@@ -308,8 +308,8 @@ const Cast = (() => {
   // 一輪切幾格看身體動多少：量過一輪 120 格裡真的不同的張數，幾乎不動的切細只是白畫。走路大家都動得多
   const LIDS = 12, ACTS = 114, CALM = ['owl', 'axolotl', 'muncher', 'sprite', 'toast', 'cloud', 'boss']; let bg = false, crew = null; const waiting = new Map();
   const step = (t, sp, walk) => { const n = !walk && CALM.includes(sp) ? 12 : 60; return Math.floor(((t % 4) + 4) % 4 * n / 4 + .01) / n * 4; };
-  const seen = (most = 4000) => { let now = new Map(), old = new Map(); return { get: k => { let v = now.get(k); if (!v && (v = old.get(k))) now.set(k, v); return v; }, set: (k, v) => { if (now.size > most) { old = now; now = new Map(); } now.set(k, v); return v; } }; }; // 太多就丟掉最久沒用的一半，不會一次全部重畫
-  const cache = seen(), raw = seen(500);
+  let room = 4000; const seen = (most = () => room) => { let now = new Map(), old = new Map(); return { get: k => { let v = now.get(k); if (!v && (v = old.get(k))) now.set(k, v); return v; }, set: (k, v) => { if (now.size > most()) { old = now; now = new Map(); } now.set(k, v); return v; } }; }; // 太多就丟掉最久沒用的一半，不會一次全部重畫
+  const cache = seen(), raw = seen(() => 500);
   // 每個「看得到角色的位置」（who）各記自己上一次顯示的那張。以前是同一種角色共用，面板的 Iris 看正前方、辦公室的 Iris 看滑鼠，就會互相搶成一直抽動。
   // n 是第幾次要圖，at 是現在顯示的是第幾次要的；晚到的舊圖不能蓋掉比較新的。沒說 who 的一律當場畫對
   const slots = {}, show = (o, n, key, img) => { if (n >= o.at) { o.at = n; o.key = key; o.img = img; } return o.img; };
@@ -322,6 +322,11 @@ const Cast = (() => {
     if (view === 'back') v = 0; if (sp === 'eyeball' && act) gaze ||= gazeOf(act / ACTS); if (sp !== 'eyeball') gaze = null; if (mood === 'happy' && !v || mood === 'tired' && !v) mood = '';
     const key = [look, f, v, +!!walk, S, view, mood, act, gaze].join(), had = cache.get(key), mine = bg && who ? slots[who] ||= { n: 0, at: 0, same: '', img: null } : null;
     if (mine) { const same = [look, S, view].join(); mine.n++; if (mine.same !== same) { mine.same = same; mine.img = null; } if (had) return show(mine, mine.n, key, had); if (!crew) hire(); if (crew.length && mine.img) { ask(key, who, [look, f, v, walk, S, view, mood, act, gaze]); return mine.img; } } else if (had) return had;
+    const c = render(key, look, f, v, walk, S, view, mood, act, gaze); cache.set(key, c); return mine ? show(mine, mine.n, key, c) : c;
+  }
+  // 真的畫一張新的，不記住。背景執行緒只准用這個：圖交出去之後自己手上就變空白，記住了下次會交出空白
+  function render(key, look, f, v, walk, S, view, mood, act, gaze) {
+    const [sp, alt] = look.split('~');
     const build = (shut, vw = view, plain) => { const q = C[sp] || C.cat, G = pen(f, shut, walk, vw, q.mat, q.side, q.near, mood, act, gaze || [0, 0]), { i, hat, body: b, sun } = outfit(look, S);
       q.d(G); G.end(); G.only = true; MORE[sp in C ? sp : 'cat']?.(G); G.only = false; G.end(); if (G.side) PROFILE[sp]?.(G); if (G.back) TAIL[sp]?.(G); if (alt) for (const L of [G.g, G.w]) for (const r of L) for (let k = 0; k < N; k++) if (r[k]) r[k] = turn(r[k], +alt);
       if (BODY[b] && !(G.back && FRONT.includes(b))) wear(G, () => BODY[b](G, ...q.n)); if (sun && i % 3 === 1 && !q.one && hat !== 'snorkel' && !G.back) shades(G, ...q.e); if (hat) wear(G, () => HAT[hat](G, ...q.h));
@@ -332,10 +337,10 @@ const Cast = (() => {
     const im = new ImageData(N, H), d = new Uint32Array(im.data.buffer), al = Math.round(G.alpha * 255) << 24; for (let y = 0, i = 0; y < H; y++) for (let k = 0; k < N; k++, i++) { const p = g[y][k]; if (p) { d[i] = rgb(p) | al; continue; } const dn = g[y + 1]?.[k], n = dn || g[y][k + 1] || g[y][k - 1] || g[y - 1]?.[k]; if (n) d[i] = rgb(mix(n, '#120c1e', dn ? .7 : .84)) | al; } // 輪廓線帶一點身體的顏色，上緣受光淡一些
     const c = typeof document === 'undefined' ? new OffscreenCanvas(N, H) : document.createElement('canvas'); c.width = N; c.height = H; const x = c.getContext('2d', typeof document === 'undefined' ? { willReadFrequently: true } : undefined); x.putImageData(im, 0, 0);
     x.globalAlpha = G.alpha; for (const [a, b, h, w, e] of G.fx) { x.fillStyle = h; x.fillRect(a, b + PAD, w, e); }
-    cache.set(key, c); return mine ? show(mine, mine.n, key, c) : c;
+    return c;
   }
   const live = v => { bg = v; };
-  if (typeof importScripts === 'function') onmessage = ({ data: [key, args] }) => { let img = null; try { img = draw(...args).transferToImageBitmap(); } catch {} postMessage([key, img], img ? [img] : []); }; // 這裡是背景執行緒
-  return { draw, live, step, outfit, lunar, gazeOf, slots, wear: WEAR, LIDS, ACTS, lid, high, acts: ACT, season, seasonOf, names: Object.fromEntries(Object.entries(WEAR).map(([k, v]) => [k, v[0]])), kinds: KEYS, get force() { return WEAR[force] ? force : ''; }, set force(v) { force = v; try { v ? localStorage.setItem('season', v) : localStorage.removeItem('season'); } catch {} }, foot: FOOT + PAD, w: N, h: H };
+  if (typeof importScripts === 'function') onmessage = ({ data: [key, args] }) => { let img = null; try { img = render(key, ...args).transferToImageBitmap(); } catch {} postMessage([key, img], img ? [img] : []); }; // 這裡是背景執行緒
+  return { set keep(n) { room = n; }, draw, live, step, outfit, lunar, gazeOf, slots, wear: WEAR, LIDS, ACTS, lid, high, acts: ACT, season, seasonOf, names: Object.fromEntries(Object.entries(WEAR).map(([k, v]) => [k, v[0]])), kinds: KEYS, get force() { return WEAR[force] ? force : ''; }, set force(v) { force = v; try { v ? localStorage.setItem('season', v) : localStorage.removeItem('season'); } catch {} }, foot: FOOT + PAD, w: N, h: H };
 })();
 if (typeof module !== 'undefined') module.exports = Cast; // 伺服器只用來判斷節慶

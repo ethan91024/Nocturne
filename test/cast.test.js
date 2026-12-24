@@ -22,3 +22,9 @@ test('換方向或沒說是誰，一律當場畫對', () => {
   const { Cast, queue } = load(); Cast.live(true); Cast.draw('cat', 0, 0, false, 'none', '', '', 0, null, 'me'); Cast.draw('cat', 1, 0, false, 'none', '', '', 0, null, 'me'); assert.equal(queue.length, 1);
   const front = Cast.slots.me.img; assert.notEqual(Cast.draw('cat', 1, 0, true, 'none', 'side', '', 0, null, 'me'), front); Cast.draw('owl', 1, 0, false, 'none'); assert.equal(queue.length, 1);
 });
+
+test('背景交出去的圖不能再拿來用：同一格要第二次也不能是空白', () => { // 以前交出去後把空白存起來，放久了角色會越閃越快、最後消失
+  class Off { constructor(w, h) { this.width = w; this.height = h; this.ink = 0; } getContext() { return { putImageData: im => { this.ink = im.data.some(v => v) ? 1 : 0; }, fillRect: () => {} }; } transferToImageBitmap() { const r = { ink: this.ink }; this.ink = 0; return r; } }
+  const out = [], box = { importScripts() {}, OffscreenCanvas: Off, ImageData: class { constructor(w, h) { this.data = new Uint8ClampedArray(w * h * 4); } }, postMessage: m => out.push(m[1]), Intl, console }; require('vm').runInNewContext(require('fs').readFileSync(path.join(__dirname, '../public/cast.js'), 'utf8'), box);
+  for (let n = 0; n < 3; n++) for (const [blink, act] of [[0, 0], [5, 0], [0, 20]]) box.onmessage({ data: ['k' + blink + act, ['cat', 1, blink, false, 'none', '', '', act, null]] }); assert.equal(out.length, 9); out.forEach((im, i) => assert.equal(im?.ink, 1, `第 ${i + 1} 張是空白`));
+});
