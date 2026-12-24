@@ -53,7 +53,9 @@ form{display:flex;flex-direction:column;gap:14px}#chatForm{flex-flow:row wrap;al
 .sign{position:sticky;bottom:-16px;margin:18px -20px 0;padding:12px 20px 18px;background:#e2d5b4;box-shadow:0 -10px 14px -8px #2a223040}.sign .row{margin-top:10px}.sign .sub{margin-top:8px}
 .ask{font-size:16px}.need{margin-top:14px;padding:10px 14px 12px;background:#f6d98f;clip-path:var(--cut)}.need h3{margin:0}
 .tally{margin-top:14px;font-size:14px;color:var(--soft)}.tally b{color:var(--ink)}
-.try{margin:8px 0 0;padding:0;list-style:none;counter-reset:n}.try label{display:flex;gap:10px;padding:4px 0;cursor:pointer}.try input{flex:none;appearance:none;width:16px;height:16px;margin-top:4px;padding:0;background:#fbf5e4;clip-path:none;box-shadow:inset 0 0 0 2px var(--soft);cursor:pointer}.try input:checked{background:#2f5a47;box-shadow:inset 0 0 0 2px #2f5a47,inset 0 0 0 4px #fbf5e4}.try input:checked+span{color:var(--soft)}
+.try{margin:8px 0 0;padding:0;list-style:none;counter-reset:n}.try label{display:flex;gap:10px;padding:4px 0;cursor:pointer}.try input{flex:none;appearance:none;width:16px;height:16px;margin-top:4px;padding:0;background:#fbf5e4;clip-path:none;box-shadow:inset 0 0 0 2px var(--soft);cursor:pointer}.try input:checked{background:#2f5a47;box-shadow:inset 0 0 0 2px #2f5a47,inset 0 0 0 4px #fbf5e4}.try input:checked+span{color:var(--soft)}.try small{display:block;font-size:13px;line-height:1.5;color:var(--soft)}summary>small{margin-left:8px;font-size:13px;color:var(--soft)}
+.form details{margin-top:8px}.form details+.warn{margin-top:14px}.undo{margin:4px 0 0}
+#tasks .try small,#tasks summary>small{color:var(--dim)}
 #tasks .try input,dialog .try input{background:var(--night);box-shadow:inset 0 0 0 2px var(--dim)}#tasks .try input:checked{background:var(--moss)}#tasks .try input:checked+span{color:var(--dim)}
 
 /* 任務 */
