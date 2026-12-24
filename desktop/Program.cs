@@ -111,7 +111,7 @@ class Office : Form {
     FormClosing += delegate(object s, FormClosingEventArgs e) {
       if (leaving) return;
       if (e.CloseReason != CloseReason.UserClosing) { Stop(); return; } // 關機或登出
-      e.Cancel = true; Hide(); // 按 X 只是收起來，員工繼續工作
+      e.Cancel = true; web.Visible = false; Hide(); // 按 X 只是收起來，員工繼續工作。畫面也要一起收，不然網頁不知道沒人在看，會一直畫、一直寫閒聊
       if (!hinted) { hinted = true; tray.ShowBalloonTip(4000, Program.Title, "員工還在工作。點工作列右下角的圖示可以回來，右鍵可以結束。", ToolTipIcon.None); }
     };
   }
@@ -131,11 +131,11 @@ class Office : Form {
     web.CoreWebView2.WebMessageReceived += delegate(object s, CoreWebView2WebMessageReceivedEventArgs e) { if (!e.Source.StartsWith(home)) return; string what = e.TryGetWebMessageAsString(); BeginInvoke((Action)delegate { Hear(what); }); };
     web.CoreWebView2.ProcessFailed += delegate(object s, CoreWebView2ProcessFailedEventArgs e) { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) web.Reload(); else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) Fail("畫面意外關閉了，請重新打開。"); };
     web.CoreWebView2.DocumentTitleChanged += delegate { string now = web.CoreWebView2.DocumentTitle; tray.Text = now.StartsWith("(") ? Program.Title + "：" + now.Substring(1, now.IndexOf(')') - 1) + " 件等你決定" : Program.Title; }; // 滑到圖示上就知道有沒有事
-    web.CoreWebView2.NavigationCompleted += delegate { wait.Visible = false; web.Visible = true; web.Focus(); };
+    web.CoreWebView2.NavigationCompleted += delegate { wait.Visible = false; web.Visible = Visible; if (Visible) web.Focus(); };
     web.CoreWebView2.Navigate(home);
   }
 
-  void Reveal() { Show(); if (WindowState == FormWindowState.Minimized) ShowWindow(Handle, 9); Activate(); }
+  void Reveal() { Show(); if (!wait.Visible) web.Visible = true; if (WindowState == FormWindowState.Minimized) ShowWindow(Handle, 9); Activate(); }
   void Stop() { watch.Stop(); if (server == null || server.HasExited) return; try { server.StandardInput.Close(); server.WaitForExit(5000); } catch (IOException) { } } // server.js 看到輸入關閉就會存檔、停下員工
   void Quit() { leaving = true; tray.Visible = false; Stop(); Application.Exit(); }
   void Fail(string text) { if (leaving) return; watch.Stop(); leaving = true; MessageBox.Show(text, Program.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning); Quit(); }
