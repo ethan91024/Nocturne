@@ -1,0 +1,101 @@
+// 做到一半停下來再接著做：額度用完、突然關掉、老闆中途改檔或切分支。用假的 Claude，不花額度。
+const test = require('node:test'), { describe } = test, assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
+const snap = require('../lib/snap'), { failure, sweep } = require('../lib/claude');
+const CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe';
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+function repo(src) {
+  fs.mkdirSync(src, { recursive: true }); const g = (...a) => execFileSync('git', a, { cwd: src, stdio: 'pipe' }).toString().trim(), put = (f, s) => { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), s); }, get = f => { try { return fs.readFileSync(path.join(src, f), 'utf8'); } catch { return null; } };
+  g('init', '-qb', 'main'); g('config', 'user.name', 't'); g('config', 'user.email', 't@t'); put('a.txt', '1\n2\n3\n4\n5\n6\n7\n8\n9\n'); put('b.txt', 'b\n'); put('.gitignore', 'docs/\n'); g('add', '-A'); g('commit', '-qm', 'i'); return { g, put, get };
+}
+const lines = (...c) => { const l = '123456789'.split(''); for (const [i, s] of c) l[i - 1] = s; return l.join('\n') + '\n'; };
+
+test('老闆中途的修改算老闆的：差異看不到、還原也不蓋掉', async t => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-adopt-')), src = path.join(top, '專案 a'), dir = path.join(top, 'b'), { put, get } = repo(src); t.after(() => fs.rmSync(top, { recursive: true, force: true, maxRetries: 5 }));
+  put('docs/x.md', '原本'); put('docs/y.md', '原本'); let { base } = await snap.begin(src, dir);
+  for (const f of ['a.txt', 'new.txt', 'docs/y.md']) snap.touch(src, dir, f); put('a.txt', lines([2, '員工'])); put('new.txt', '員工\n'); put('docs/y.md', '員工'); const mark = await snap.seal(src, dir);
+  put('a.txt', lines([2, '員工'], [8, '老闆'])); put('b.txt', '老闆\n'); put('mine.txt', '老闆\n'); put('docs/x.md', '老闆');
+  const c = await snap.compare(src, dir, base, mark); assert.deepEqual([c.moved.sort(), c.both, c.loose], [['a.txt', 'b.txt', 'mine.txt'], ['a.txt'], ['docs/x.md']]);
+  const r = await snap.adopt(src, dir, base, mark, c); assert.deepEqual(r.mixed, []); const end = await snap.seal(src, dir);
+  assert.deepEqual([...(await snap.list(src, dir, r.base, end)).keys()].sort(), ['a.txt', 'new.txt']);
+  await snap.restore(src, dir, r.base, end); assert.deepEqual([get('a.txt'), get('b.txt'), get('mine.txt'), get('new.txt'), get('docs/x.md'), get('docs/y.md')], [lines([8, '老闆']), '老闆\n', '老闆\n', null, '老闆', '原本']);
+});
+test('改到同一段分不開時，整個檔案當成老闆的，並列出來', async t => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-adopt-')), src = path.join(top, 'a'), dir = path.join(top, 'b'), { put, get } = repo(src); t.after(() => fs.rmSync(top, { recursive: true, force: true, maxRetries: 5 }));
+  const { base } = await snap.begin(src, dir); put('a.txt', lines([5, '員工'])); put('new.txt', '員工\n'); const mark = await snap.seal(src, dir); put('a.txt', lines([5, '員工和老闆'])); put('new.txt', '員工\n老闆\n');
+  const r = await snap.adopt(src, dir, base, mark, await snap.compare(src, dir, base, mark)); assert.deepEqual(r.mixed.sort(), ['a.txt', 'new.txt']);
+  await snap.restore(src, dir, r.base, await snap.seal(src, dir)); assert.deepEqual([get('a.txt'), get('new.txt')], [lines([5, '員工和老闆']), '員工\n老闆\n']);
+});
+test('突然關掉：關掉前改的算員工的；之後改的算老闆的；指令改的分不出來就要問', async t => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-crash-')), src = path.join(top, 'a'), dir = path.join(top, 'b'), { put } = repo(src); t.after(() => fs.rmSync(top, { recursive: true, force: true, maxRetries: 5 }));
+  const { base } = await snap.begin(src, dir), mark = await snap.seal(src, dir); put('b.txt', '員工\n'); const alive = Date.now(); await wait(3300); put('a.txt', '老闆\n');
+  let c = await snap.compare(src, dir, base, mark, alive); assert.deepEqual([c.moved, c.both], [['a.txt'], []]); snap.shell(dir); c = await snap.compare(src, dir, base, mark, alive); assert.deepEqual([c.both, c.unsure], [['a.txt'], ['a.txt']]);
+  fs.rmSync(path.join(dir, 'shell.txt')); await snap.seal(src, dir); snap.touch(src, dir, 'a.txt'); c = await snap.compare(src, dir, base, mark, alive); assert.deepEqual(c.unsure, ['a.txt']);
+});
+test('清理殘留：只收命令列裡有自己資料夾的程序', async () => {
+  const mine = path.join(os.tmpdir(), 'office-sweep-' + process.pid, 'hook-settings.json'), run = x => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', x], { stdio: 'ignore', windowsHide: true }), a = run(mine), b = run('別的 Claude'); await wait(500);
+  try { assert.equal(await sweep(mine, path.join(os.tmpdir(), 'office-none-' + process.pid)), 1); await wait(300); assert.ok(a.exitCode !== null || a.signalCode); assert.ok(alive(b.pid)); } finally { a.kill(); b.kill(); }
+});
+test('停下來的原因說得清楚，員工寫的字不會誤判', () => {
+  const at = Date.now() / 1000 + 3600, l = failure("You've hit your session limit · resets 3:45pm", { status: 'rejected', resetsAt: at });
+  assert.equal(l.kind, 'limit'); assert.equal(l.until, at * 1000); assert.match(l.message, /額度用完了，預計 .+ 恢復/); assert.equal(failure('x', { status: 'allowed', resetsAt: at }).kind, undefined);
+  assert.equal(failure('Login expired · Please run /login').kind, 'auth'); assert.equal(failure('API Error: Unable to connect to API (ECONNREFUSED)').kind, 'net'); assert.equal(failure('API Error: Repeated 529 Overloaded errors').kind, 'busy'); assert.equal(failure('程式錯誤').kind, undefined);
+});
+
+// ── 整個流程 ──
+const FAKE = String.raw`const fs = require('fs'), path = require('path'), a = process.argv.slice(2), v = k => a[a.indexOf(k) + 1], schema = JSON.parse(v('--json-schema')), P = schema.properties, home = process.env.USERPROFILE, how = fs.readFileSync(path.join(home, 'how.txt'), 'utf8');
+const make = s => s.enum ? s.enum[0] : s.type === 'string' ? '測試' : s.type === 'boolean' ? true : s.type === 'integer' ? 1 : s.type === 'array' ? [] : Object.fromEntries(Object.entries(s.properties).map(([k, x]) => [k, make(x)]));
+const edit = f => new Promise(ok => { const x = JSON.parse(fs.readFileSync(v('--settings'), 'utf8')).hooks.PreToolUse[0].hooks[0], p = require('child_process').spawn(x.command, x.args, { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true }); let o = ''; p.stdout.on('data', d => o += d).on('end', () => ok(o)); p.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(process.cwd(), f), old_string: 'a', new_string: 'b' } })); });
+let prompt = ''; process.stdin.on('data', d => prompt += d).on('end', async () => { const r = make(schema), say = o => console.log(JSON.stringify(o));
+  if (P.team) Object.assign(r, { status: 'ready', team: [{ key: 'a', job: 'backend', existing_id: '' }], steps: [{ member: 'a', title: '改檔案', instructions: 'x' }] });
+  else if (P.manual_tests && P.summary) { fs.appendFileSync(path.join(home, 'prompts.txt'), prompt + '\n=====\n'); await edit('a.txt'); await edit('new.txt'); const s = fs.readFileSync('a.txt', 'utf8'); if (!s.includes('員工')) fs.writeFileSync('a.txt', s.replace('2\n', '員工\n')); fs.writeFileSync('new.txt', '員工\n');
+    if (how === 'limit') { say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600, rateLimitType: 'five_hour' } }); say({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your session limit", usage: {} }); return; }
+    if (how === 'hang') { fs.writeFileSync(path.join(home, 'pid.txt'), String(process.pid)); await new Promise(r => setTimeout(r, 60000)); } }
+  say({ type: 'result', structured_output: r, usage: {} }); });`;
+const caller = PORT => (p, b, h = {}) => new Promise((ok, no) => { const r = http.request({ host: '127.0.0.1', port: PORT, path: p, method: b ? 'POST' : 'GET', headers: { host: 'localhost:' + PORT, ...h } }, x => { let s = ''; x.setEncoding('utf8').on('data', d => { s += d; if (p === '/api/events' && s.includes('\n\n')) { ok(JSON.parse(s.slice(6, s.indexOf('\n\n')))); r.destroy(); } }).on('end', () => ok(s)); }); r.on('error', no); r.end(b && JSON.stringify(b)); });
+async function office(t, PORT) {
+  const call = caller(PORT);
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-resume-')), data = path.join(top, 'data'), bin = path.join(top, '.local', 'bin'), src = path.join(top, 'src'), { g, put, get } = repo(src); fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(data); fs.writeFileSync(path.join(top, 'fake.js'), FAKE);
+  fs.writeFileSync(path.join(top, 'f.cs'), 'using System;using System.Diagnostics;using System.Linq;class P{static int Main(string[] a){var s=new ProcessStartInfo(@"' + process.execPath + '","\\"' + path.join(top, 'fake.js').replace(/\\/g, '\\\\') + '\\" "+string.Join(" ",a.Select(x=>"\\""+x.Replace("\\\\\\"","\\\\\\\\\\"").Replace("\\"","\\\\\\"")+"\\"").ToArray())){UseShellExecute=false};var p=Process.Start(s);p.WaitForExit();return p.ExitCode;}}');
+  execFileSync(CSC, ['/nologo', '/out:' + path.join(bin, 'claude.exe'), path.join(top, 'f.cs')], { stdio: 'pipe', windowsHide: true });
+  const how = s => fs.writeFileSync(path.join(top, 'how.txt'), s), prompts = () => fs.readFileSync(path.join(top, 'prompts.txt'), 'utf8').split('\n=====\n').filter(Boolean);
+  const task = id => ({ id, projectId: 'p1', title: id, brief: 'x', stage: 'queued', paused: true, feedback: [], steps: [], copy: path.join(data, 'copies', id) });
+  fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ projects: [{ id: 'p1', name: 'x', path: src }], agents: [{ id: 'manager', name: 'Iris', species: 'eyeball', role: 'manager', title: '大主管', projectId: null }, { id: 'l1', name: 'Quill', species: 'owl', role: 'lead', title: '小組長', projectId: 'p1' }], tasks: ['aaaaaaa1', 'aaaaaaa2', 'aaaaaaa3'].map(task), settings: { gossip: false } }));
+  let srv, T; const open = async () => { srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--tray'], { env: { ...process.env, USERPROFILE: top, OFFICE_WEB_PORT: PORT, OFFICE_DATA: data, OFFICE_WATCH: 400 }, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r)); T = { 'x-office-token': (await call('/')).match(/office-token" content="(\w+)/)[1] }; };
+  const crash = async () => { const end = new Promise(r => srv.once('exit', r)); srv.kill('SIGKILL'); await end; };
+  t.after(async () => { if (srv && srv.exitCode === null && !srv.signalCode) { const end = new Promise(r => srv.once('exit', r)); srv.stdin.end(); await end; } await wait(300); fs.rmSync(top, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+  const see = async id => (await call('/api/events')).tasks.find(x => x.id === id), until = async (id, f) => { for (let i = 0; i < 250; i++) { const x = await see(id); if (f(x)) return x; await wait(80); } throw new Error('等太久：' + JSON.stringify(await see(id))); }, act = async (n, b) => { for (let i = 0; i < 40; i++) { const r = await call('/api/' + n, b, T); if (!/收尾/.test(r)) return r; await wait(100); } };
+  return { data, top, how, prompts, open, crash, see, until, act, call, g, put, get, pid: async () => { for (let i = 0; i < 100; i++) { try { return +fs.readFileSync(path.join(top, 'pid.txt'), 'utf8'); } catch { await wait(100); } } } };
+}
+describe('整個流程', { concurrency: true, skip: !fs.existsSync(CSC) }, () => {
+test('額度用完接著做；退回前老闆改了同一個檔案', async t => {
+  const { how, prompts, open, until, act, g, put, get } = await office(t, 4893); let x; how('limit'); await open();
+  // 1. 額度用完：停下來等老闆，半成品留著；中途改別的檔案，續做不用問
+  await act('resume', { id: 'aaaaaaa1' }); x = await until('aaaaaaa1', x => x.paused && x.steps.length); assert.match(x.note, /額度用完了，預計/); assert.equal(get('new.txt'), '員工\n'); assert.equal(x.clash, undefined);
+  put('b.txt', '老闆\n'); g('commit', '-qam', '老闆提交'); how('ok'); await act('resume', { id: 'aaaaaaa1' }); x = await until('aaaaaaa1', x => x.stage === 'delivery' || x.clash);
+  assert.equal(x.clash, undefined, JSON.stringify(x.clash)); assert.ok(!x.files.some(f => f.f === 'b.txt'), '老闆改的不能算成員工的'); const p = prompts().at(-1); assert.match(p, /上次做到一半中斷了，當時已經改到：.*new\.txt/); assert.match(p, /不要改回去：.*b\.txt/);
+
+  // 2. 退回修改前，老闆自己改了同一個檔案：先問；選接著做，老闆的留著，還原也不蓋掉
+  put('a.txt', get('a.txt').replace('8\n', '老闆\n')); await act('reject', { id: 'aaaaaaa1', text: '再改' }); x = await until('aaaaaaa1', x => x.clash); assert.deepEqual(x.clash.files, ['a.txt']); assert.match(await act('resume', { id: 'aaaaaaa1' }), /待你決定/);
+  await act('resume', { id: 'aaaaaaa1', keep: true }); await until('aaaaaaa1', x => x.stage === 'delivery'); await act('restore', { id: 'aaaaaaa1' }); assert.equal(get('a.txt'), lines([8, '老闆'])); assert.equal(get('b.txt'), '老闆\n'); assert.equal(get('new.txt'), null);
+});
+test('突然關掉、從頭做、切分支、存檔壞掉', async t => {
+  const { data, top, how, open, crash, see, until, act, call, g, put, get, pid } = await office(t, 4894); let x; await open();
+  const noted = async id => { for (let i = 0; i < 300; i++) { try { const m = JSON.parse(fs.readFileSync(path.join(data, 'state.json'), 'utf8')).tasks.find(x => x.id === id).mark, f = execFileSync('git', ['--git-dir', path.join(data, 'backup', id, 'git'), 'ls-tree', '--name-only', m], { stdio: 'pipe' }).toString(); if (f.includes('new.txt')) return; } catch {} await wait(100); } throw new Error('進度沒有寫進硬碟'); };
+  await act('cancel', { id: 'aaaaaaa1' }); put('a.txt', lines([8, '老闆'])); g('commit', '-qam', '老闆提交');
+  // 3. 突然被關掉：不留程序；重開後不自動做；之後改同一個檔案會問；從頭做會收回員工的、留下老闆的
+  how('hang'); await act('resume', { id: 'aaaaaaa2' }); const left = await pid(); assert.ok(left); await noted('aaaaaaa2'); await crash(); t.diagnostic('剛被強制關掉時，員工程序還在：' + alive(left));
+  await wait(3500); put('a.txt', get('a.txt').replace('5\n', '老闆又改\n')); await open(); for (let i = 0; i < 100 && alive(left); i++) await wait(100); assert.ok(!alive(left), '上次留下的程序要收掉');
+  x = await see('aaaaaaa2'); assert.ok(x.paused); assert.match(x.note, /先比對/); how('ok'); await act('resume', { id: 'aaaaaaa2' }); x = await until('aaaaaaa2', x => x.clash); assert.deepEqual(x.clash.files, ['a.txt']);
+  how('limit'); await act('redo', { id: 'aaaaaaa2' }); x = await until('aaaaaaa2', x => x.paused && x.steps.length); assert.equal(get('a.txt'), lines([2, '員工'], [5, '老闆又改'], [8, '老闆'])); await act('cancel', { id: 'aaaaaaa2' }); await act('restore', { id: 'aaaaaaa2' }); assert.equal(get('a.txt'), lines([5, '老闆又改'], [8, '老闆'])); assert.equal(get('new.txt'), null);
+  g('add', '-A'); g('commit', '-qm', '老闆提交3');
+
+  // 4. 工作中切分支：馬上停下來問，員工程序也停；老闆在新分支的內容不會被還原弄壞
+  fs.rmSync(path.join(top, 'pid.txt')); how('hang'); await act('resume', { id: 'aaaaaaa3' }); const run = await pid(); await noted('aaaaaaa3'); g('checkout', '-q', '-b', 'other'); x = await until('aaaaaaa3', x => x.clash); assert.match(x.clash.why[0], /分支從 main 換成了 other/); assert.ok(x.clash.branch); for (let i = 0; i < 50 && alive(run); i++) await wait(100); assert.ok(!alive(run));
+  how('ok'); await act('resume', { id: 'aaaaaaa3', keep: true }); x = await until('aaaaaaa3', x => x.stage === 'delivery'); assert.equal(x.branch, 'other'); await act('restore', { id: 'aaaaaaa3' }); assert.equal(g('status', '--porcelain'), ''); assert.equal(g('rev-parse', '--abbrev-ref', 'HEAD'), 'other');
+
+  // 5. 存檔壞掉（斷電）：用前一份，不會變成空的辦公室
+  await crash(); assert.ok(fs.existsSync(path.join(data, 'state.json.prev'))); fs.writeFileSync(path.join(data, 'state.json'), Buffer.alloc(500)); await open(); assert.equal((await call('/api/events')).projects.length, 1);
+});
+});
