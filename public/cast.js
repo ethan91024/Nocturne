@@ -1,7 +1,8 @@
 // 員工造型：48x48，腳底在 y=44。每隻輪廓與眼睛都不同；沒有嘴巴。穿搭依節慶自動更換。
 const Cast = (() => {
   const N = 48, PAD = 14, H = N + PAD, FOOT = 44, INK = '#1b1524', LO = '#0f0920';
-  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), mixed = new Map(), mix = (a, b, t) => { const k = a + b + t; let v = mixed.get(k); if (!v) { const A = hex(a), B = hex(b); v = '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); if (mixed.size > 2e4) mixed.clear(); mixed.set(k, v); } return v; };
+  const hex = h => h.length < 7 ? [1, 2, 3].map(i => parseInt(h[i] + h[i], 16)) : [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), mixed = new Map(), mix = (a, b, t) => { const k = a + b + t; let v = mixed.get(k); if (!v) { const A = hex(a), B = hex(b); v = '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); if (mixed.size > 2e4) mixed.clear(); mixed.set(k, v); } return v; };
+  const rgbs = new Map(), rgb = h => { let v = rgbs.get(h); if (v === undefined) { const [r, g, b] = hex(h); if (rgbs.size > 2e4) rgbs.clear(); rgbs.set(h, v = (b << 16 | g << 8 | r)); } return v; };
   const mir = p => [...p, ...p.slice().reverse().filter(q => q[0] !== 24).map(([x, y]) => [48 - x, y])];
   const curve = (p, closed) => { const r = [], n = p.length; for (let i = 0; i < (closed ? n : n - 1); i++) { const g = k => closed ? p[(k + n) % n] : p[Math.max(0, Math.min(n - 1, k))], a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2); for (let t = 0; t < 1; t += .08) r.push([0, 1].map(k => .5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t * t * t))); } if (!closed) r.push(p[n - 1]); return r; };
   // 形狀一列一列算：poly 給出這一列和邊的交點，tube 給出這一列蓋到的範圍，比每一點都問一次快很多
@@ -228,8 +229,8 @@ const Cast = (() => {
     for (let x = 0; x < N; x++) { const ys = []; for (let y = 0; y < H; y++) if (A.g[y][x] !== B.g[y][x]) ys.push(y); if (!ys.length) continue; const [, yw, c] = lines.reduce((p, q) => Math.abs(q[0] - x) < Math.abs(p[0] - x) ? q : p), y0 = ys[0], y1 = ys.at(-1), top = y0 + (yw - y0) * v, bot = y1 - (y1 - yw) * v, skin = y => { while (y > 0 && B.w[y][x]) y--; return B.g[y][x]; };
       const L = Math.round(top), old = ys.map(y => [y, A.g[y][x]]); for (const [y, was] of old) A.g[y][x] = y === L ? c : y < top || y > bot ? skin(y) ?? was : was; }
   }
-  // 眨一次眼約 0.4 秒：慢慢閉、停一下、張開；偶爾連眨兩下。回傳 0–6
-  const lid = t => { const n = Math.floor(t / 3.7), u = t - n * 3.7, one = x => x < 0 || x > 1 ? 0 : x < .38 ? x / .38 : x < .52 ? 1 : (1 - x) / .48; return Math.round(Math.max(one(u / .42), n % 3 === 1 ? one((u - .5) / .36) : 0) * 6); };
+  // 眨一次眼約 0.4 秒：慢慢閉、停一下、張開；偶爾連眨兩下。回傳 0–LIDS
+  const lid = t => { const n = Math.floor(t / 3.7), u = t - n * 3.7, one = x => x < 0 || x > 1 ? 0 : x < .38 ? x / .38 : x < .52 ? 1 : (1 - x) / .48; return Math.round(Math.max(one(u / .42), n % 3 === 1 ? one((u - .5) / .36) : 0) * LIDS); };
   const gazeOf = q => [Math.round(Math.sin(q * 12.566) * 3 * Math.min(1, hump(q) * 3)), Math.round(-Math.sin(q * 6.283) * 2)];
 
   // ── 穿搭 ──
@@ -299,26 +300,37 @@ const Cast = (() => {
   const KEYS = Object.keys(C), lunar = d => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-u-ca-chinese', { month: 'numeric', day: 'numeric' }).formatToParts(d).map(e => [e.type, e.value])); return [parseInt(p.month), +p.day, /bis/.test(p.month)]; };
   function seasonOf(d) { const m = d.getMonth() + 1, q = d.getDate(); let [lm, ld, leap] = [0, 0, false]; try { [lm, ld, leap] = lunar(d); } catch {} if (!leap) { if (lm === 12 && ld >= 20 || lm === 1 && ld <= 15) return 'cny'; if (lm === 5 && ld <= 5) return 'dragonboat'; if (lm === 8 && ld >= 8 && ld <= 16) return 'midautumn'; } if (m === 12 && q <= 26) return 'xmas'; if (m === 12 || m === 1 && q <= 3) return 'newyear'; if (m === 10 && q >= 13 || m === 11 && q === 1) return 'halloween'; return m <= 2 ? 'winter' : m <= 5 ? 'spring' : m <= 9 ? 'summer' : 'autumn'; }
   let force = null; try { if (typeof window !== 'undefined') force = localStorage.getItem('season'); } catch {} let today = '', asked = 0; const season = () => WEAR[force] ? force : today && Date.now() - asked < 6e4 ? today : (asked = Date.now(), today = seasonOf(new Date())); // 查農曆很慢，一分鐘查一次就夠
-  const cache = {}, FRONT = ['bell', 'bow', 'cane', 'gift', 'spark', 'hongbao', 'lantern', 'pop', 'melon', 'fan', 'flower', 'bucketC', 'cup']; // 背面看不到的配件
+  const FRONT = ['bell', 'bow', 'cane', 'gift', 'spark', 'hongbao', 'lantern', 'pop', 'melon', 'fan', 'flower', 'bucketC', 'cup']; // 背面看不到的配件
   // 同一種的另一種毛色：把身體的顏色轉個色相，黑白灰不動
   const turn = (h, n) => { const [r, g, b] = hex(h).map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2; if (l > .8) return h; const s = d < .02 ? 0 : d / (1 - Math.abs(2 * l - 1)), k = ((!d ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60 + n * 137) % 360, S = Math.max(.28, s), L = Math.min(.72, l * 1.15 + .05), C2 = (1 - Math.abs(2 * L - 1)) * S, X = C2 * (1 - Math.abs(k / 60 % 2 - 1)), m = L - C2 / 2; return '#' + [[C2, X, 0], [X, C2, 0], [0, C2, X], [0, X, C2], [X, 0, C2], [C2, 0, X]][Math.floor(k / 60)].map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join(''); };
-  // f 是 0–4 的進度（可以有小數，一輪 12 格）；blink 是 true/false 或眼皮 0–6；act 是招牌動作第幾格（1–24，0 是沒有）
-  let left = Infinity; const recent = {}; // 一次要畫太多新的格子時先沿用上一張，下一次再補，畫面才不會頓
+  // f 是 0–4 的進度（可以有小數）；blink 是 true/false 或眼皮 0–LIDS；act 是招牌動作第幾格（1–ACTS，0 是沒有）
+  // 沒畫過的格子交給背景執行緒畫，這段時間先沿用上一張，主畫面不用等。bg 只在連續播放的場景打開；頭像這種只畫一次的要當場畫對
+  // 一輪切幾格看身體動多少：量過一輪 120 格裡真的不同的張數，幾乎不動的切細只是白畫。走路大家都動得多
+  const LIDS = 12, ACTS = 114, CALM = ['owl', 'axolotl', 'muncher', 'sprite', 'toast', 'cloud', 'boss']; let bg = false, crew = null; const recent = {}, waiting = new Set();
+  const step = (t, sp, walk) => { const n = !walk && CALM.includes(sp) ? 12 : 60; return Math.floor(((t % 4) + 4) % 4 * n / 4 + .01) / n * 4; };
+  const seen = (most = 4000) => { let now = new Map(), old = new Map(); return { get: k => { let v = now.get(k); if (!v && (v = old.get(k))) now.set(k, v); return v; }, set: (k, v) => { if (now.size > most) { old = now; now = new Map(); } now.set(k, v); return v; } }; }; // 太多就丟掉最久沒用的一半，不會一次全部重畫
+  const cache = seen(), raw = seen(500), keep = (key, same, c) => recent[same] = cache.set(key, c);
+  const ask = (key, same, args) => { if (waiting.has(key) || waiting.size > 24) return; waiting.add(key); let n = 0; for (const c of args[0]) n = n * 31 + c.charCodeAt() >>> 0; crew[n % crew.length].postMessage([key, same, args]); }; // 同一隻固定給同一個執行緒，眨眼才能沿用畫好的張開和閉上；排隊太多就先不排，免得畫出來已經過時
+  function hire() { crew = []; try { for (let i = 0; i < 2; i++) { const w = new Worker('/cast.js'); w.onmessage = ({ data: [key, same, img] }) => { waiting.delete(key); if (img) keep(key, same, img); }; w.onerror = () => { crew = []; waiting.clear(); }; crew.push(w); } } catch { crew = []; } }
   function draw(look, f = 0, blink = false, walk = false, S = season(), view = '', mood = '', act = 0, gaze = null) {
-    let v = blink === true ? 6 : +blink || 0; if (blink === false && (mood === 'happy' || mood === 'tired')) v = 6; f = Math.floor((f % 4) * 3 + .01) / 3;
-    const [sp, alt] = look.split('~'); if (view === 'side' && sp === 'muncher') view = ''; // 本來就是側臉
-    if (view === 'back') v = 0; if (sp === 'eyeball' && act) gaze = gazeOf(act / 24); if (sp !== 'eyeball') gaze = null; if (mood === 'happy' && !v || mood === 'tired' && !v) mood = '';
-    const same = [look, S].join(), key = [look, f, v, +!!walk, S, view, mood, act, gaze].join(); if (cache[key]) { recent[same + view] = cache[key]; return cache[key]; } if (left <= 0 && recent[same + view]) return recent[same + view]; const t0 = performance.now();
+    let v = blink === true ? LIDS : +blink || 0; if (blink === false && (mood === 'happy' || mood === 'tired')) v = LIDS;
+    const [sp, alt] = look.split('~'); if (act) { v = 0; f = act / ACTS * 3.04; } f = step(f, sp, walk); if (view === 'side' && sp === 'muncher') view = ''; // 本來就是側臉
+    if (view === 'back') v = 0; if (sp === 'eyeball' && act) gaze = gazeOf(act / ACTS); if (sp !== 'eyeball') gaze = null; if (mood === 'happy' && !v || mood === 'tired' && !v) mood = '';
+    const same = [look, S].join() + view, key = [look, f, v, +!!walk, S, view, mood, act, gaze].join(); had = cache.get(key); if (had) return recent[same] = had; if (bg) { if (!crew) hire(); if (crew.length && recent[same]) { ask(key, same, [look, f, v, walk, S, view, mood, act, gaze]); return recent[same]; } }
     const build = (shut, vw = view, plain) => { const q = C[sp] || C.cat, G = pen(f, shut, walk, vw, q.mat, q.side, q.near, mood, act, gaze || [0, 0]), i = Math.max(0, KEYS.indexOf(sp)) + (+alt || 0) * 2, [, hats, body, sun] = WEAR[S] || ['', [''], ['none']], hat = hats[i % hats.length], b = body[(i * 3 + (i >> 2)) % body.length];
       q.d(G); G.end(); G.only = true; MORE[sp in C ? sp : 'cat']?.(G); G.only = false; G.end(); if (G.side) PROFILE[sp]?.(G); if (G.back) TAIL[sp]?.(G); if (alt) for (const L of [G.g, G.w]) for (const r of L) for (let k = 0; k < N; k++) if (r[k]) r[k] = turn(r[k], +alt);
       if (BODY[b] && !(G.back && FRONT.includes(b))) wear(G, () => BODY[b](G, ...q.n)); if (sun && i % 3 === 1 && !q.one && hat !== 'snorkel' && !G.back) shades(G, ...q.e); if (hat && sp !== 'boss') wear(G, () => HAT[hat](G, ...q.h));
-      if (plain) return G; if (walk && GAIT[sp]) squash(G, GAIT[sp](f / 4)); shake(G, sp, f, walk); if (act) ACT[sp]?.(G, act / 24, (w, sh) => build(sh, w, true)); if (mood === 'work' && !vw) lit(G, Math.floor(f)); return G; };
-    const G = build(v === 6), g = G.g; if (v && v < 6) lids(G, build(true), v / 6);
-    const c = document.createElement('canvas'); c.width = N; c.height = H; const x = c.getContext('2d'); x.globalAlpha = G.alpha; for (let y = 0; y < H; y++) for (let k = 0; k < N; k++) if (!g[y][k] && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, e]) => g[y + e]?.[k + a])) { const n = g[y + 1]?.[k] || g[y][k + 1] || g[y][k - 1] || g[y - 1]?.[k]; x.fillStyle = mix(n, '#120c1e', g[y + 1]?.[k] ? .7 : .84); x.fillRect(k, y, 1, 1); } // 輪廓線帶一點身體的顏色，上緣受光淡一些
-    g.forEach((r, y) => r.forEach((p, k) => { if (p) { x.fillStyle = p; x.fillRect(k, y, 1, 1); } })); for (const [a, b, h, w, e] of G.fx) { x.fillStyle = h; x.fillRect(a, b + PAD, w, e); }
-    left -= performance.now() - t0; if (++made > 6000) { made = 0; for (const k in cache) delete cache[k]; } return cache[key] = recent[same + view] = c;
+      if (plain) return G; if (walk && GAIT[sp]) squash(G, GAIT[sp](f / 4)); shake(G, sp, f, walk); if (act) ACT[sp]?.(G, act / ACTS, (w, sh) => build(sh, w, true)); if (mood === 'work' && !vw) lit(G, Math.floor(f)); return G; };
+    // 眨眼的中間幾格用張開和閉上兩張合起來，這兩張會記住，不用整隻重畫
+    const once = shut => { const k = [look, f, shut, +!!walk, S, view, mood, act, gaze].join(), G = raw.get(k); return G || raw.set(k, build(shut)); };
+    let G = once(v === LIDS), g = G.g; if (v && v < LIDS) { g = g.map(r => r.slice()); G = { ...G, g }; lids(G, once(true), v / LIDS); }
+    const im = new ImageData(N, H), d = new Uint32Array(im.data.buffer), al = Math.round(G.alpha * 255) << 24; for (let y = 0, i = 0; y < H; y++) for (let k = 0; k < N; k++, i++) { const p = g[y][k]; if (p) { d[i] = rgb(p) | al; continue; } const dn = g[y + 1]?.[k], n = dn || g[y][k + 1] || g[y][k - 1] || g[y - 1]?.[k]; if (n) d[i] = rgb(mix(n, '#120c1e', dn ? .7 : .84)) | al; } // 輪廓線帶一點身體的顏色，上緣受光淡一些
+    const c = typeof document === 'undefined' ? new OffscreenCanvas(N, H) : document.createElement('canvas'); c.width = N; c.height = H; const x = c.getContext('2d', typeof document === 'undefined' ? { willReadFrequently: true } : undefined); x.putImageData(im, 0, 0);
+    x.globalAlpha = G.alpha; for (const [a, b, h, w, e] of G.fx) { x.fillStyle = h; x.fillRect(a, b + PAD, w, e); }
+    return keep(key, same, c);
   }
-  let made = 0; const budget = ms => { left = ms; }, step = t => Math.floor(((t % 4) + 4) % 4 * 3 + .01) / 3;
-  return { draw, budget, step, lid, high, acts: ACT, season, seasonOf, names: Object.fromEntries(Object.entries(WEAR).map(([k, v]) => [k, v[0]])), kinds: KEYS, get force() { return WEAR[force] ? force : ''; }, set force(v) { force = v; try { v ? localStorage.setItem('season', v) : localStorage.removeItem('season'); } catch {} }, foot: FOOT + PAD, w: N, h: H };
+  const live = v => { bg = v; };
+  if (typeof importScripts === 'function') onmessage = ({ data: [key, same, args] }) => { let img = null; try { img = draw(...args).transferToImageBitmap(); } catch {} postMessage([key, same, img], img ? [img] : []); }; // 這裡是背景執行緒
+  return { draw, live, step, LIDS, ACTS, lid, high, acts: ACT, season, seasonOf, names: Object.fromEntries(Object.entries(WEAR).map(([k, v]) => [k, v[0]])), kinds: KEYS, get force() { return WEAR[force] ? force : ''; }, set force(v) { force = v; try { v ? localStorage.setItem('season', v) : localStorage.removeItem('season'); } catch {} }, foot: FOOT + PAD, w: N, h: H };
 })();
 if (typeof module !== 'undefined') module.exports = Cast; // 伺服器只用來判斷節慶

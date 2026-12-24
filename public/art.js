@@ -58,10 +58,12 @@ const Art = (() => {
   };
   // 先畫在一張記憶體畫布上再上材質，讀像素才快；回傳新的一張
   const pads = {}, craft = (w, h, ox, oy, f) => { const c = pads[w + 'x' + h] ||= make(w, h), q = c.soft ||= c.getContext('2d', { willReadFrequently: true }); q.setTransform(1, 0, 0, 1, 0, 0); q.clearRect(0, 0, w, h); q.translate(-ox, -oy); f(q); return finish(c, ox, oy); };
+  // 裁掉四周透明的部分，貼圖才快；[圖, 往右幾格, 往下幾格]
+  const trim = c => { const [a, b, w, h] = c.box || [0, 0, 1, 1], t = make(w, h); t.getContext('2d').drawImage(c, -a, -b); return [t, a, b]; };
   const NB = [1, 0, -1, 0, 0, 1, 0, -1], INKV = 0xff43282b, KIND = new Map();
   function finish(c, ox = 0, oy = 0, force) {
     const w = c.width, h = c.height, im = (c.soft || c.getContext('2d')).getImageData(0, 0, w, h), d = im.data, live = new Uint32Array(d.buffer), o = make(w, h), G = force && GRAIN[force];
-    let x0 = w, x1 = -1, y0 = h, y1 = -1; for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (live[i]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; } if (x1 < 0) return o;
+    let x0 = w, x1 = -1, y0 = h, y1 = -1; for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (live[i]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; } if (x1 < 0) return o; o.box = [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
     const p = live.slice(), up = new Uint16Array(w * h), lf = new Uint16Array(w * h), dn = new Uint16Array(w * h), rt = new Uint16Array(w * h);
     for (let y = y0; y <= y1; y++) for (let x = x0, i = y * w + x0; x <= x1; x++, i++) { if (y > y0 && p[i] === p[i - w]) up[i] = up[i - w] + 1; if (x > x0 && p[i] === p[i - 1]) lf[i] = lf[i - 1] + 1; }
     for (let y = y1; y >= y0; y--) for (let x = x1, i = y * w + x1; x >= x0; x--, i--) { if (y < y1 && p[i] === p[i + w]) dn[i] = dn[i + w] + 1; if (x < x1 && p[i] === p[i + 1]) rt[i] = rt[i + 1] + 1; }
@@ -79,5 +81,5 @@ const Art = (() => {
     }
     o.getContext('2d').putImageData(im, 0, 0); return o;
   }
-  return { craft, finish, smooth, h2, on, make, px, ell, tri, box, grad, ramp, rnd, dith, wall, floor, windowPane, curtain, shelf, plant, lamp, frame, desk, clutter };
+  return { craft, trim, finish, smooth, h2, on, make, px, ell, tri, box, grad, ramp, rnd, dith, wall, floor, windowPane, curtain, shelf, plant, lamp, frame, desk, clutter };
 })();

@@ -36,9 +36,9 @@ const Desk = (() => {
   };
   function paint() {
     const W = Math.ceil(cv.clientWidth / 2); if (!W) return; if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-    const g = cv.getContext('2d'); SCENE[v.tab](g, (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); }, W);
+    const g = cv.getContext('2d'); Cast.live(!still.matches); try { SCENE[v.tab](g, (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); }, W); } finally { Cast.live(false); }
   }
-  setInterval(() => { if (document.hidden || still.matches || !cv.clientWidth) return; paint(); }, 66);
+  setInterval(() => { if (document.hidden || still.matches || !cv.clientWidth) return; paint(); }, 33);
   new ResizeObserver(paint).observe(cv);
   // 頭像：只取臉，背後襯一塊底色
   const face = (sp, bg) => { const c = document.createElement('canvas'); c.width = c.height = 40; c.className = 'face'; c.setAttribute('aria-hidden', 'true'); const g = c.getContext('2d'); g.fillStyle = bg; g.fillRect(0, 0, 40, 40); g.drawImage(Cast.draw(sp), -4, -8); return c; };

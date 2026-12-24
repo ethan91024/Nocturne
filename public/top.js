@@ -19,8 +19,8 @@
   let lx = 0, ly = 0, lid = 0;
   function look() { const g = eye.getContext('2d'); g.clearRect(0, 0, 16, 16); const put = (rows, ox, oy) => rows.forEach((r, y) => [...r].forEach((c, x) => { if (C[c]) { g.fillStyle = C[c]; g.fillRect(x + ox, y + oy, 1, 1); } })); put(ART, 0, 0); put(IRIS, 4 + lx, 3 + ly); if (lid) for (let y = 1, end = 2 + lid; y <= end; y++) for (let x = 0; x < 16; x++) if (ART[y][x] === 'w' || ART[y][x] === 's') { g.fillStyle = y === end ? C.k : '#b796bb'; g.fillRect(x, y, 1, 1); } } // 眼皮 0–6，一列一列往下蓋
   addEventListener('pointermove', e => { const r = eye.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2, d = v => Math.abs(v) < 24 ? 0 : Math.sign(v); if (d(x) !== lx || d(y) !== ly) { lx = d(x); ly = d(y); look(); } });
-  setInterval(() => { if (document.hidden || still.matches) return; tick = performance.now() / 700; paint(); }, 100);
-  setInterval(() => { if (document.hidden || still.matches) return; const v = Cast.lid(performance.now() / 1000); if (v !== lid) { lid = v; look(); } }, 40);
+  setInterval(() => { if (document.hidden || still.matches) return; tick = performance.now() / 700; paint(); }, 50);
+  setInterval(() => { if (document.hidden || still.matches) return; const v = Math.round(Cast.lid(performance.now() / 1000) / Cast.LIDS * 6); if (v !== lid) { lid = v; look(); } }, 33);
   new ResizeObserver(paint).observe(bar); paint(); look();
 
   if (!host) return; // 用瀏覽器開時沒有視窗按鈕
