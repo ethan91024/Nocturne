@@ -14,7 +14,8 @@ const hook = (tool_name, tool_input, extra = {}) => new Promise(ok => { const h 
   console.log(JSON.stringify({ type: 'result', structured_output: r, usage: {} })); })();`;
 const g = (...a) => execFileSync('git', a, { cwd: src, stdio: 'pipe' }).toString();
 const call = (p, b, h = {}) => new Promise((ok, no) => { const r = http.request({ host: '127.0.0.1', port: PORT, path: p, method: b ? 'POST' : 'GET', headers: { host: 'localhost:' + PORT, ...h } }, x => { let s = ''; x.on('data', d => { s += d; if (p === '/api/events' && s.includes('\n\n')) { ok(JSON.parse(s.slice(6))); r.destroy(); } }).on('end', () => ok(s)); }); r.on('error', no); r.end(b && JSON.stringify(b)); });
-const until = async f => { for (let i = 0; i < 200; i++) { const s = await call('/api/events'), x = f(s); if (x) return x; await new Promise(r => setTimeout(r, 100)); } throw new Error('等太久：' + JSON.stringify((await call('/api/events')).tasks[0])); };
+const until = async f => { for (let i = 0; i < 700; i++) { // 全部測試一起跑時電腦很忙，等久一點
+  const s = await call('/api/events'), x = f(s); if (x) return x; await new Promise(r => setTimeout(r, 100)); } throw new Error('等太久：' + JSON.stringify((await call('/api/events')).tasks[0])); };
 test('整件任務：不問小事、有風險才問、直接改專案、可還原', { skip: !fs.existsSync(CSC) }, async t => {
   fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(data); fs.mkdirSync(src); fs.writeFileSync(path.join(top, 'fake.js'), FAKE);
   fs.writeFileSync(path.join(top, 'f.cs'), 'using System;using System.Diagnostics;using System.Linq;class P{static int Main(string[] a){var s=new ProcessStartInfo(@"' + process.execPath + '","\\"' + path.join(top, 'fake.js').replace(/\\/g, '\\\\') + '\\" "+string.Join(" ",a.Select(x=>"\\""+x.Replace("\\\\\\"","\\\\\\\\\\"").Replace("\\"","\\\\\\"")+"\\"").ToArray())){UseShellExecute=false};var p=Process.Start(s);p.WaitForExit();return p.ExitCode;}}');
