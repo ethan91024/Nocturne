@@ -43,12 +43,12 @@ test('還原收掉變空的資料夾，但不碰資料夾連結和它外面的�
   assert.ok(!fs.existsSync(path.join(src, 'new'))); assert.ok(fs.lstatSync(path.join(src, 'link')).isSymbolicLink(), '連結不能不見'); assert.ok(fs.existsSync(path.join(out, 'in')), '連結外面的資料夾不能刪');
 });
 test('員工停手之後才改的不算員工的；員工也可能改過的，要列成分不清', async t => {
-  const { src, dir, put, get } = setup(t); put('b.txt', 'b\n'); put('docs/a.md', '原本'); let { base } = await snap.begin(src, dir); const wait = ms => new Promise(r => setTimeout(r, ms)); let mark = await snap.seal(src, dir);
+  const { src, dir, put, get } = setup(t); put('b.txt', 'b\n'); put('lf2.txt', '會被指令刪掉\n'); put('docs/a.md', '原本'); let { base } = await snap.begin(src, dir); const wait = ms => new Promise(r => setTimeout(r, ms)); let mark = await snap.seal(src, dir);
   // 只用編輯工具：沒碰過的檔案就是老闆的，碰過的才分不清
-  snap.touch(src, dir, 'e.txt'); put('e.txt', '員工\n'); put('a.txt', '員工\r\n'); snap.touch(src, dir, 'a.txt'); await wait(30); let since = Date.now(); await wait(30); put('e.txt', '員工\n老闆\n'); put('b.txt', '老闆\n'); put('docs/a.md', '老闆'); mark = await snap.seal(src, dir, mark, since);
+  snap.touch(src, dir, 'e.txt'); put('e.txt', '員工\n'); put('a.txt', '員工\r\n'); snap.touch(src, dir, 'a.txt'); await wait(30); let since = Date.now(); await wait(30); put('e.txt', '員工\n老闆\n'); put('b.txt', '老闆\n'); put('docs/a.md', '老闆'); fs.rmSync(path.join(src, 'del.txt')); mark = await snap.seal(src, dir, mark, since);
   assert.deepEqual([...(await snap.list(src, dir, base, mark)).keys()], ['a.txt']); assert.deepEqual(snap.held(dir), ['e.txt']);
   // 跑過指令：看不出指令改了什麼，都要列
   const c = await snap.compare(src, dir, base, mark), ad = await snap.adopt(src, dir, base, mark, c); base = ad.base; mark = c.cur; await wait(30); mark = await snap.seal(src, dir, mark, Date.now()); // 動手前先比對
-  snap.shell(dir); put('gen.txt', '指令產生\n'); await wait(30); since = Date.now(); await wait(30); put('gen.txt', '指令產生\n老闆\n'); mark = await snap.seal(src, dir, mark, since); assert.ok(snap.held(dir).includes('gen.txt'));
-  const r = await snap.restore(src, dir, base, mark); assert.deepEqual([get('a.txt'), get('b.txt'), get('docs/a.md'), get('e.txt'), get('gen.txt')], ['one\r\n', '老闆\n', '老闆', '員工\n老闆\n', '指令產生\n老闆\n']); assert.deepEqual(r.stuck, []);
+  snap.shell(dir); fs.rmSync(path.join(src, 'lf2.txt')); put('gen.txt', '指令產生\n'); await wait(30); since = Date.now(); await wait(30); put('gen.txt', '指令產生\n老闆\n'); mark = await snap.seal(src, dir, mark, since); assert.ok(snap.held(dir).includes('gen.txt'));
+  const r = await snap.restore(src, dir, base, mark); assert.equal(get('del.txt'), null, '老闆刪的不能救回來'); assert.equal(get('lf2.txt'), '會被指令刪掉\n', '指令刪的要救回來'); assert.deepEqual([get('a.txt'), get('b.txt'), get('docs/a.md'), get('e.txt'), get('gen.txt')], ['one\r\n', '老闆\n', '老闆', '員工\n老闆\n', '指令產生\n老闆\n']); assert.deepEqual(r.stuck, []);
 });

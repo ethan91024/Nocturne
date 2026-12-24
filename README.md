@@ -79,6 +79,8 @@
 | `test/` | 自動測試 |
 | `tools/` | 用假資料拍畫面、檢查格局和流暢度；隨機亂按，查修改會不會弄丟 |
 
+換電腦或換 Claude 帳號接著開發時，先看 [CLAUDE.md](CLAUDE.md)（規則和做法）和[開發歷程](docs/history.md)（做過什麼、目前做到哪）。
+
 執行測試：
 
 ```powershell
