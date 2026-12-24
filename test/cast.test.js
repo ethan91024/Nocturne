@@ -28,3 +28,8 @@ test('背景交出去的圖不能再拿來用：同一格要第二次也不能�
   const out = [], box = { importScripts() {}, OffscreenCanvas: Off, ImageData: class { constructor(w, h) { this.data = new Uint8ClampedArray(w * h * 4); } }, postMessage: m => out.push(m[1]), Intl, console }; require('vm').runInNewContext(require('fs').readFileSync(path.join(__dirname, '../public/cast.js'), 'utf8'), box);
   for (let n = 0; n < 3; n++) for (const [blink, act] of [[0, 0], [5, 0], [0, 20]]) box.onmessage({ data: ['k' + blink + act, ['cat', 1, blink, false, 'none', '', '', act, null]] }); assert.equal(out.length, 9); out.forEach((im, i) => assert.equal(im?.ink, 1, `第 ${i + 1} 張是空白`));
 });
+
+test('換了一批重新開始後，上一批晚到的圖不能蓋掉新的', () => { // 顯示卡重置、人離職再來時，號碼如果從頭算，舊圖會因為號碼比較大而贏
+  const { Cast, queue } = load(); Cast.live(true); const draw = f => Cast.draw('cat', f, 0, false, 'none', '', '', 0, null, 'me'); draw(1);
+  for (let f = 2; f < 8; f++) draw(f); const late = queue.splice(0); assert.ok(late.length > 1); Cast.redo(); const now = draw(1); assert.ok(now); const at = Cast.slots.me.at; late.forEach(f => f()); assert.equal(Cast.slots.me.at, at); assert.ok(Cast.slots.me.img); Cast.live(false);
+});

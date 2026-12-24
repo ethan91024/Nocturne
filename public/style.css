@@ -22,6 +22,7 @@ header button{padding:4px 12px 6px;background:#2a3252d9;box-shadow:none}header b
 /* 版面 */
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(330px,45vw,432px)}
 #stageBox{position:relative;min-height:0;min-width:0}#stage{position:absolute;inset:0;overflow:auto;background:#1d1a2a}#office{display:block;position:absolute;left:0;top:0}
+#floors{position:absolute;right:14px;bottom:14px;display:flex;flex-direction:column;gap:3px;padding:5px;background:#14101fe0}#floors[hidden]{display:none}#floors button{position:relative;padding:3px 11px 5px;background:#2a3252;box-shadow:none}#floors button[aria-pressed=true]{background:#ffd873;color:#2a1f14}#floors button.wait::after{content:'';position:absolute;right:3px;top:3px;width:6px;height:6px;background:#e8483e}
 #zoom{position:absolute;left:14px;bottom:14px;display:flex;gap:4px;opacity:0;transition:opacity .15s}#stageBox:hover #zoom,#zoom:focus-within{opacity:1}#zoom button{padding:4px 11px 6px;background:#1b2036;box-shadow:none}
 aside{display:flex;flex-direction:column;min-height:0;background:var(--panel)}
 nav{display:flex;padding:0 8px;background:var(--night)}nav button{position:relative;flex:1;padding:11px 4px 12px;background:none;box-shadow:none;clip-path:none;color:var(--dim)}nav button:hover{background:none;color:var(--text)}nav button:active{padding:11px 4px 12px}nav [aria-selected=true]{color:var(--text);font-weight:700}nav [aria-selected=true]:after{content:'';position:absolute;left:50%;bottom:0;width:28px;height:4px;margin-left:-14px;background:var(--lamp)}
