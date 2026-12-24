@@ -1,7 +1,7 @@
 // 拍辦公室的樣子來檢查畫面：假資料、不開視窗、不花額度，也不碰使用者的 data。
-// 用法：node tools/look.js 輸出資料夾 [cast] [talk] [rooms]，沒寫就全拍
+// 用法：node tools/look.js 輸出資料夾 [cast] [moves] [talk] [rooms]，沒寫就全拍
 const { spawn } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
-const [out, ...pick] = process.argv.slice(2); if (!out) { console.log('用法：node tools/look.js 輸出資料夾 [cast] [talk] [rooms]'); process.exit(1); }
+const [out, ...pick] = process.argv.slice(2); if (!out) { console.log('用法：node tools/look.js 輸出資料夾 [cast] [moves] [talk] [rooms]'); process.exit(1); }
 const want = k => !pick.length || pick.includes(k), PORT = 4888, CDP = 9334, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'office-look-')), wait = ms => new Promise(r => setTimeout(r, ms));
 const EDGE = ['C:/Program Files (x86)', 'C:/Program Files'].map(d => d + '/Microsoft/Edge/Application/msedge.exe').find(f => fs.existsSync(f));
 fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(tmp, 'state.json'), JSON.stringify({ projects: [], tasks: [], settings: { gossip: false } }));
@@ -21,6 +21,8 @@ const fake = `window.fake = n => { es.close(); const K = Cast.kinds.filter(k => 
   await size(1728, 1008); await send('Page.navigate', { url: `http://localhost:${PORT}/` }); for (let i = 0; i < 50 && !await run('!!(typeof S !== "undefined" && S)').catch(() => 0); i++) await wait(100); await run(fake);
   if (want('cast')) { // 每隻三個方向，放大四倍
     for (const [name, season] of [['cast', 'none'], ['cast_聖誕', 'xmas']]) { const u = await run(`(() => { const K = Cast.kinds, per = 9, rows = Math.ceil(K.length / per), c = document.createElement('canvas'); c.width = per * 208; c.height = rows * 3 * 248; const x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.fillStyle = '#8a6a50'; x.fillRect(0, 0, c.width, c.height); K.forEach((k, i) => ['', 'side', 'back'].forEach((v, j) => x.drawImage(Cast.draw(k, 0, false, false, '${season}', v), i % per * 208 + 8, (Math.floor(i / per) * 3 + j) * 248, 192, 248))); return c.toDataURL(); })()`); fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(u.split(',')[1], 'base64')); } }
+  if (want('moves')) { // 每隻的四格動作、開心、累了、工作
+    const u = await run(`(() => { const K = Cast.kinds, V = [[0], [1], [2], [3], [1, 1, 'side'], [3, 1, 'side'], [0, 0, '', 'happy'], [0, 0, '', 'tired'], [0, 0, '', 'work']], c = document.createElement('canvas'); c.width = V.length * 208; c.height = K.length * 186; const x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.fillStyle = '#8a6a50'; x.fillRect(0, 0, c.width, c.height); K.forEach((k, i) => V.forEach(([f, w, v = '', m = ''], j) => x.drawImage(Cast.draw(k, f, false, !!w, 'none', v, m), j * 208 + 32, i * 186, 144, 186))); return c.toDataURL(); })()`); fs.writeFileSync(path.join(out, 'moves.png'), Buffer.from(u.split(',')[1], 'base64')); }
   if (want('talk')) for (const [name, z, d] of [['全景', 0, 1], ['放大', 2, 1], ['縮放125', 0, 1.25]]) { await size(1728, 1008, d); await run(`fake(4); Office.zoomFit()`); await wait(900); if (z) { await run(`for (let i = 0; i < 6; i++) Office.zoomBy(1.15)`); await wait(300); await run(`document.querySelector('#office').parentElement.scrollTo(0, 60)`); } await wait(700); await snap('talk_' + name); }
   if (want('rooms')) for (const [w, h] of [[1100, 760], [1300, 1300], [1728, 1008], [2300, 1050]]) { await size(w, h); for (let p = 0; p <= 12; p++) { await run(`fake(${p}); Office.zoomFit()`); await wait(180); const l = await run(`[...Office.debug.check(), ...Office.debug.audit()].map(String)`); if (l.length) { bad += l.length; console.log(`${w}x${h} ${p} 個專案：`, l.join('；')); } if (p === 8 || p === 12) await snap(`rooms_${w}x${h}_${p}`); } }
   if (want('rooms')) console.log(bad ? `格局有 ${bad} 個問題` : '格局檢查 0 個問題');
