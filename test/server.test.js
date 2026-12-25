@@ -10,7 +10,7 @@ test.before(async () => {
   srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--tray'], { env: { ...process.env, USERPROFILE: top, OFFICE_WEB_PORT: PORT, OFFICE_DATA: data }, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
   await new Promise(r => srv.stdout.once('data', r)); T = { 'x-office-token': (await call('/')).s.match(/office-token" content="(\w+)/)[1] };
 });
-test.after(async () => { const end = new Promise(r => srv.once('exit', r)); srv.stdin.end(); await end; fs.rmSync(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+test.after(async () => { const end = new Promise(r => srv.once('exit', r)); srv.stdin.end(); await end; fs.rmSync(top, { recursive: true, force: true, maxRetries: 15, retryDelay: 300 }); });
 test('別的網頁拿不到頁面、狀態，也不能下指令', async () => {
   for (const h of [{ host: 'evil.test' }, { origin: 'http://localhost:3000' }, { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'empty' }, { 'sec-fetch-site': 'same-site' }]) for (const p of ['/', '/api/events']) assert.equal((await call(p, { h })).c, 403, p + JSON.stringify(h));
   assert.equal((await call('/api/chat', { m: 'POST', b: '{"text":"x"}' })).c, 403); assert.equal((await call('/hook', { m: 'POST', b: '{}' })).c, 403); assert.equal((await call('/', { h: { origin: 'http://localhost:' + PORT } })).c, 200);

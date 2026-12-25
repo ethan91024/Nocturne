@@ -10,5 +10,5 @@ test('附檔 30 天後刪除，任務還在用的留著，沒送出的留一天'
     await new Promise(r => srv.stdout.once('data', r)); assert.deepEqual(fs.readdirSync(D).sort(), ['00000002', '00000003', '00000005', '別的資料夾']);
     const s = await new Promise((ok, no) => http.get({ host: '127.0.0.1', port: PORT, path: '/api/events', headers: { host: 'localhost:' + PORT } }, r => { let b = ''; r.on('data', d => { b += d; if (b.includes('\n\n')) { ok(JSON.parse(b.slice(6))); r.destroy(); } }); }).on('error', no));
     assert.deepEqual(s.files.map(x => [x.id, !!x.gone]), [['00000001', true], ['00000002', false], ['00000003', false]]);
-  } finally { const end = new Promise(r => srv.once('exit', r)); srv.stdin.end(); await end; fs.rmSync(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  } finally { const end = new Promise(r => srv.once('exit', r)); srv.stdin.end(); await end; fs.rmSync(top, { recursive: true, force: true, maxRetries: 15, retryDelay: 300 }); }
 });

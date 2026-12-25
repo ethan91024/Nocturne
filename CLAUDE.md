@@ -2,7 +2,7 @@
 
 給 AI 開發助手看的專案說明。使用者介紹在 `README.md`，操作細節在 `docs/manual.md`，做過什麼、為什麼這樣做、還在等使用者決定的事在 `docs/history.md`，這裡只寫接手開發需要知道、但看程式不容易看出來的事。
 
-最後更新：2026-12-24。內容和程式不一致時以程式為準，並順手更新這份。
+最後更新：2026-12-25。內容和程式不一致時以程式為準，並順手更新這份。
 
 ## 這是什麼
 
@@ -35,7 +35,10 @@
 
 ## 在新裝置上開始
 
-需要 Windows 11、Node.js（開發時用 v26）、Git、已登入的 Claude Code。沒有 `package.json`，不用 `npm install`。
+需要 Windows 11、Node.js（開發時用 v26，v24 也跑得過全部測試）、Git、已登入的 Claude Code。沒有 `package.json`，不用 `npm install`。
+
+- 程式找 Claude Code 的順序是 `%USERPROFILE%\.local\bin\claude.exe`，再來才是 PATH，所以終端機打不到 `claude` 不代表程式用不了。
+- JDK 可以不裝：`test/runner.test.js` 沒有 `javac` 時會跳過編譯那段。要測 Java 編譯就裝 JDK。
 
 ```powershell
 node --test

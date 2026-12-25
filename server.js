@@ -153,7 +153,7 @@ async function guardAsk(run, tool, input, res, denied) {
      // 測試腳本在另外複製出來的地方跑：編譯和測試產物不會弄到老闆正在用的專案
     if (!r.script) return reply('allow', '', r.input); const l = live.get(run.agentId); if (l) l.doing = '準備測試'; changed(); const at = path.join(COPIES, t.id + '-test');
     try { wipe(at); await snap.mirror(t.copy, vault(t), at); } catch (e) { return reply('deny', '準備測試時失敗：' + e.message); }
-    const bad = await runner.prepare(at, r.script).catch(e => e.message); if (l) l.doing = '跑測試'; changed(); if (bad) return reply('deny', '程式編譯沒過，測試還沒跑。這不是被禁止，修好後可以再跑一次：\n' + bad);
+    const bad = await runner.prepare(at, r.script).catch(e => ({ setup: e.message })); if (l) l.doing = '跑測試'; changed(); if (bad?.setup) return reply('deny', bad.setup); if (bad) return reply('deny', '程式編譯沒過，測試還沒跑。這不是被禁止，修好後可以再跑一次：\n' + bad);
     reply('allow', '', { ...input, command: `set -o pipefail; cd "${at.replace(/\\/g, '/')}" && ${input.command.trim()} 2>&1 | tail -n 150`, timeout: 600000 });
   };
   let kind = '執行指令', why = '';

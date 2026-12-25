@@ -20,7 +20,7 @@ test('從零開始：建立、看計畫、套件每次問', { skip: !fs.existsSy
   execFileSync(CSC, ['/nologo', '/out:' + path.join(bin, 'claude.exe'), path.join(top, 'f.cs')], { stdio: 'pipe', windowsHide: true });
   fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ projects: [], tasks: [], settings: { gossip: false, planAsk: 'never' } }));
   const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--tray'], { env: { ...process.env, USERPROFILE: top, LOCALAPPDATA: top, OFFICE_WEB_PORT: PORT, OFFICE_DATA: data, OFFICE_PATIENCE: 20000 }, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
-  t.after(() => fs.rmSync(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  t.after(() => fs.rmSync(top, { recursive: true, force: true, maxRetries: 15, retryDelay: 300 }));
   await new Promise(r => srv.stdout.once('data', r)); const T = { 'x-office-token': (await call('/')).match(/office-token" content="(\w+)/)[1] }, log = () => { try { return JSON.parse(fs.readFileSync(path.join(top, 'log.json'), 'utf8')); } catch { return []; } };
   const make = { path: src, name: '點餐', gitName: '小明', gitEmail: 'me@home.test', idea: '' }; assert.match(await call('/api/createProject', { ...make, gitEmail: '' }, T), /信箱/); assert.ok(!fs.existsSync(src));
   assert.match(await call('/api/createProject', make, T), /ok/); const made = await until(s => s.projects[0] && s), p = made.projects[0]; assert.equal(p.scratch, true); assert.equal(made.author.email, 'me@home.test'); assert.match(made.chat.at(-1).text, /me@home\.test/); assert.ok(made.agents.some(a => a.projectId === p.id && a.role === 'lead')); assert.match(await call('/api/createProject', make, T), /已經在黑板上/);

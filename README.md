@@ -37,6 +37,7 @@
 - [Node.js](https://nodejs.org/)
 - [Git](https://git-scm.com/)
 - 已登入的 [Claude Code](https://claude.com/claude-code)
+- Java 專案要自動跑測試的話，還要裝 JDK
 
 不用執行 `npm install`，沒有其他要安裝的套件。
 
