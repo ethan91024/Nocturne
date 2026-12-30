@@ -448,16 +448,20 @@ const LABEL = { queued: '排隊中', plan: '小組長規劃中', question: '等�
 // ───── 老闆的操作 ─────
 const need = (v, m) => { if (!v) throw new Error(m); return v; };
 const text = (v, max, m) => { if (v != null && typeof v !== 'string') throw new Error('格式錯誤'); const s = String(v ?? '').trim(); if (m && !s) throw new Error(m); if (s.length > max) throw new Error(`內容太長，請控制在 ${max} 字內`); return s; };
+// 剛按暫停時員工還在收尾，系統自己等，不要叫老闆再按一次。只看這件任務：同專案前面那件在做，跟排隊的這件無關。等的時候狀態變了（另一次「繼續」先放行）就不等了，不然會蓋掉老闆後來按的「暫停」
+const wrapped = async t => { const was = !!t.paused, mine = () => !!t.paused === was && driving.has(t.projectId) && S.tasks.find(x => x.projectId === t.projectId && !TERMINAL.includes(x.stage)) === t; for (let i = 0; i < 200 && mine(); i++) await new Promise(r => setTimeout(r, 100)); if (mine()) throw new Error('員工還在收尾，請等一下再按一次'); };
+const making = new Set(); // 正在建立的新專案。等它做完才查重複就太晚了，空白提交已經多做一次
 const API = {
   watching(b) { away = !b.on; },
   chat: b => { const ids = b.files ?? []; if (!Array.isArray(ids) || ids.some(x => typeof x !== 'string')) throw new Error('格式錯誤'); chat(text(b.text, 20000, ids.length ? '' : '請先輸入內容'), [...new Set(ids)]); },
   dropFile(b) { const f = S.files.find(f => f.id === b.id && !f.sent); if (f) { shred(f); S.files = S.files.filter(x => x !== f); } },
   async addProject(b) { const outer = path.normalize(text(b.path, 500, '請填專案路徑').replace(/^"|"$/g, '')).replace(/[\\/]+$/, ''), p = await git.locate(outer); if (S.projects.some(x => x.path.toLowerCase() === p.toLowerCase())) throw new Error('這個專案已經在黑板上了'); const i = await git.inspect(p);
+    if (S.projects.some(x => x.path.toLowerCase() === p.toLowerCase())) throw new Error('這個專案已經在黑板上了'); // 等的時候可能又按了一次，寫進去之前要再查
     const n = { id: id(), name: text(b.name, 30) || path.basename(outer), path: p, home: outer, note: text(b.note, 1000), testCommands: text(b.testCommands, 1000).split('\n').map(s => s.trim()).filter(Boolean), at: now() }; S.projects.push(n); const l = hire('lead', '小組長', n.id); say(`已加入「${n.name}」（${p === outer ? '' : `Git 專案在裡面的 ${path.relative(outer, p)}，`}目前在 ${i.branch} 分支），由 ${l.name} 擔任小組長。`); },
   async createProject(b) { // 開新專案。空白提交由系統做，而且只在老闆按下建立時做這一次
     const p = path.normalize(text(b.path, 500, '請填新資料夾的路徑').replace(/^"|"$/g, '')).replace(/[\\/]+$/, ''), who = { name: text(b.gitName, 100, '請填 Git 作者名稱'), email: text(b.gitEmail, 200, '請填 Git 作者信箱') }, name = text(b.name, 30), idea = text(b.idea, 5000);
-    if (S.projects.some(x => x.path.toLowerCase() === p.toLowerCase())) throw new Error('這個專案已經在黑板上了');
-    await git.create(p, who); S.author = who; const n = { id: id(), name: name || path.basename(p).slice(0, 30), path: p, home: p, note: '', testCommands: [], scratch: true, at: now() }; S.projects.push(n); const l = hire('lead', '小組長', n.id);
+    if (S.projects.some(x => x.path.toLowerCase() === p.toLowerCase())) throw new Error('這個專案已經在黑板上了'); if (making.has(p.toLowerCase())) throw new Error('正在建立，請等一下'); making.add(p.toLowerCase());
+    try { await git.create(p, who); } finally { making.delete(p.toLowerCase()); } S.author = who; const n = { id: id(), name: name || path.basename(p).slice(0, 30), path: p, home: p, note: '', testCommands: [], scratch: true, at: now() }; S.projects.push(n); const l = hire('lead', '小組長', n.id);
     say(`「${n.name}」建好了，小組長是 ${l.name}。Git 作者用 ${who.email}，只用在這個專案。${idea ? '' : '想做什麼直接跟我說。'}`);
     if (idea) chat(`新專案「${n.name}」要從零開始做：\n${idea}`); },
   editProject(b) { const p = need(proj(b.id), '找不到專案'); p.name = text(b.name, 30, '請填名稱'); p.note = text(b.note, 1000); p.testCommands = text(b.testCommands, 1000).split('\n').map(s => s.trim()).filter(Boolean); },
@@ -473,15 +477,15 @@ const API = {
   planOk(b) { const t = need(task(b.id), '找不到任務'); if (t.stage !== 'planReview') throw new Error('這份計畫已經處理過了'); t.approved = true; if (t.draft.assumptions.length) (t.feedback ||= []).push(AGREED + t.draft.assumptions.join('；')); t.stage = 'ready'; kick(t.projectId); },
   planChange(b) { const t = need(task(b.id), '找不到任務'); if (t.stage !== 'planReview') throw new Error('這份計畫已經處理過了'); (t.feedback ||= []).push('老闆看過計畫後要求調整：' + text(b.text, 10000, '請寫下要調整什麼')); t.stage = 'plan'; kick(t.projectId); },
   pause(b) { const t = need(task(b.id), '找不到任務'); if (stopped(t) || WAIT.includes(t.stage)) return; t.paused = true; if (t.hot) t.halt = now(); t.note = '你按了暫停'; dropApprovals(t.id); claude.kill(r => r.taskId === t.id); },
-  resume(b) { const t = need(task(b.id), '找不到任務'); if (driving.has(t.projectId)) throw new Error('員工正在收尾，請等幾秒再按一次'); if (!t.paused || t.busy) return; if (t.clash) { if (!b.keep) throw new Error('請先到「待你決定」選怎麼接'); t.force = t.clash.sig; delete t.clash; } t.paused = false; kick(t.projectId); },
+  async resume(b) { const t = need(task(b.id), '找不到任務'); if (t.paused) await wrapped(t); if (!t.paused || t.busy) return; if (t.clash) { if (!b.keep) throw new Error('請先到「待你決定」選怎麼接'); t.force = t.clash.sig; delete t.clash; } t.paused = false; t.note = ''; kick(t.projectId); }, // 前面還有任務時不會馬上輪到，說明要現在就清，不然會一直寫「你按了暫停」
   async redo(b) { // 把員工改的收回去，從頭做；老闆自己改的留著
-    const t = need(task(b.id), '找不到任務'); if (!t.paused || t.busy || TERMINAL.includes(t.stage)) throw new Error('這個任務現在不能重做'); if (driving.has(t.projectId)) throw new Error('員工正在收尾，請等幾秒再按一次');
+    const t = need(task(b.id), '找不到任務'); if (!t.paused || t.busy || TERMINAL.includes(t.stage)) throw new Error('這個任務現在不能重做'); await wrapped(t); if (!t.paused || t.busy || TERMINAL.includes(t.stage)) throw new Error('這件已經在做了，要從頭做請先按「暫停」');
     t.busy = true; let r = { done: [], kept: [] }; try { if (tracked(t)) { await reconcile(t, true); r = await snap.restore(t.copy, vault(t), t.base, t.mark); if (r.stuck.length) { await mark(t); throw new Error(jammed(r.stuck, '還沒從頭做')); } } // 沒收乾淨就重新備份的話，員工的半成品會變成「開工前的樣子」
       for (const x of Object.values(t.talks || {})) x.bad = true;
       Object.assign(t, { stage: 'queued', steps: [], shown: undefined, draft: undefined, approved: undefined, feedback: (t.feedback || []).filter(f => !f.startsWith(AGREED)), redraft: undefined, replan: undefined, nudges: undefined, doubts: [], manualTests: [], plan: '', fixRounds: 0, rejects: 0, paused: false, note: '', base: undefined, mark: undefined, end: undefined, alive: undefined, placed: undefined }); delete t.clash; writeState(); } finally { t.busy = false; }
     const left = [...new Set([...(t.mixed || []), ...r.kept])]; say(`「${t.title}」從頭做。員工改過的 ${r.done.length} 個檔案已收回${left.length ? `；這幾個跟你的修改分不開，我沒動：${names(left, 8)}` : ''}。`, t.id); kick(t.projectId); },
   async undoStep(b) { // 只退回一個步驟；back 是把退回的放回來
-    const t = need(task(b.id), '找不到任務'), s = need(t.steps?.[b.n], '找不到這個步驟'), back = !!b.back, last = t.stage === 'delivery'; if (t.busy || driving.has(t.projectId)) throw new Error('員工正在收尾，請等幾秒再按一次');
+    const t = need(task(b.id), '找不到任務'), s = need(t.steps?.[b.n], '找不到這個步驟'), back = !!b.back; await wrapped(t); const last = t.stage === 'delivery'; if (t.busy) throw new Error('正在處理，請等幾秒再按一次');
     if (!s.to || s.to !== b.to || !!s.undone !== back || t.clash || !last && !(t.paused && !WAIT.includes(t.stage) && !TERMINAL.includes(t.stage))) throw new Error('這一步現在不能退回'); if (!fs.existsSync(vault(t))) throw new Error('備份已經過期刪除');
     t.busy = true; try {
       if (last) { const g = await git.state(t.copy); if (g.busy) throw new Error('專案正在合併或重整到一半，請先在 SourceTree 處理完'); if (g.branch !== t.branch) throw new Error(`這件是在 ${t.branch} 分支做的，請先切回去再退`); }

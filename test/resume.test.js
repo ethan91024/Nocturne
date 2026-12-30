@@ -91,7 +91,7 @@ async function office(t, PORT, env) {
   let srv, T; const open = async () => { srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--tray'], { env: { ...process.env, USERPROFILE: top, OFFICE_WEB_PORT: PORT, OFFICE_DATA: data, OFFICE_WATCH: 400, ...env }, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r)); T = { 'x-office-token': (await call('/')).match(/office-token" content="(\w+)/)[1] }; };
   const crash = async () => { const end = new Promise(r => srv.once('exit', r)); srv.kill('SIGKILL'); await end; };
   t.after(async () => { if (srv && srv.exitCode === null && !srv.signalCode) { const end = new Promise(r => srv.once('exit', r)); srv.stdin.end(); await end; } await wait(300); fs.rmSync(top, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
-  const see = async id => (await call('/api/events')).tasks.find(x => x.id === id), until = async (id, f) => { for (let i = 0; i < 900; i++) { const x = await see(id); /* 電腦忙時開工會很慢，等久一點 */ if (f(x)) return x; await wait(80); } throw new Error('等太久：' + JSON.stringify(await see(id))); }, act = async (n, b) => { for (let i = 0; i < 40; i++) { const r = await call('/api/' + n, b, T); if (!/收尾/.test(r)) return r; await wait(100); } };
+  const see = async id => (await call('/api/events')).tasks.find(x => x.id === id), until = async (id, f) => { for (let i = 0; i < 900; i++) { const x = await see(id); /* 電腦忙時開工會很慢，等久一點 */ if (f(x)) return x; await wait(80); } throw new Error('等太久：' + JSON.stringify(await see(id))); }, act = (n, b) => call('/api/' + n, b, T); // 不要自動重試，老闆按一次就要成功
   return { data, top, how, prompts, open, crash, see, until, act, call, g, put, get, pid: async () => { for (let i = 0; i < 600; i++) { try { return +fs.readFileSync(path.join(top, 'pid.txt'), 'utf8'); } catch { await wait(100); } } } };
 }
 describe('整個流程', { concurrency: true, skip: !fs.existsSync(CSC) }, () => {
@@ -109,6 +109,7 @@ test('額度用完接著做；退回前老闆改了同一個檔案', async t => 
 test('較大的修改先給老闆看計畫，同意才動工', async t => {
   const { how, prompts, open, see, until, act, g, put, get } = await office(t, 4892); let x; how('big'); await open(); await act('resume', { id: 'aaaaaaa1' });
   x = await until('aaaaaaa1', x => x.stage === 'planReview'); assert.equal(x.draft.understanding, '第一版'); assert.equal(g('status', '--porcelain'), ''); assert.throws(prompts);
+  const b = { id: 'aaaaaaa2' }; await act('resume', b); await act('pause', b); assert.equal((await see(b.id)).note, '你按了暫停'); await act('resume', b); assert.equal((await see(b.id)).note, '', '排隊中按了繼續，不能還寫著暫停'); await act('pause', b);
   await act('planChange', { id: 'aaaaaaa1', text: '改短一點' }); x = await until('aaaaaaa1', x => x.stage === 'planReview' && x.draft.understanding === '第二版'); assert.equal(g('status', '--porcelain'), ''); put('b.txt', '老闆\n');
   await act('planOk', { id: 'aaaaaaa1' }); x = await until('aaaaaaa1', x => x.stage === 'delivery'); assert.deepEqual(x.files.map(f => f.f), ['a.txt', 'new.txt'], '等計畫時老闆改的不能算進來'); assert.ok(x.warnings.some(w => /計畫沒有列到.*new\.txt/.test(w) && !w.includes('a.txt'))); assert.match(await act('planOk', { id: 'aaaaaaa1' }), /已經處理過/);
   await act('reject', { id: 'aaaaaaa1', text: '再調一下' }); await until('aaaaaaa1', x => x.stage === 'planReview'); await act('planOk', { id: 'aaaaaaa1' }); x = await until('aaaaaaa1', x => x.stage === 'delivery'); assert.ok(!x.warnings.some(w => /計畫沒有列到/.test(w)), '退回前老闆看過的檔案不能再說沒列到');
@@ -198,6 +199,14 @@ test('員工跑過指令：沒進 Git 的檔案撞到不打斷，算老闆的並
   await pause('at-report'); put('docs/k.md', '老闆'); fs.writeFileSync(at('go-report'), ''); fs.writeFileSync(at('go-end'), ''); let x = await until(id, x => x.stage === 'delivery' || x.clash); assert.equal(x.clash, undefined, JSON.stringify(x.clash)); assert.deepEqual(x.mixed, ['docs/k.md']); await act('restore', { id }); assert.equal(get('docs/k.md'), '老闆');
   for (const f of ['at-report', 'at-end', 'go-end']) fs.rmSync(at(f), { force: true }); await act('resume', { id: 'aaaaaaa2' }); await pause('at-end'); fs.rmSync(path.join(top, 'src', 'b.txt')); put('mine.txt', '老闆\n'); await wait(1200); fs.writeFileSync(at('go-end'), '');
   x = await until('aaaaaaa2', x => x.stage === 'delivery'); assert.ok(!x.files.some(f => ['b.txt', 'mine.txt'].includes(f.f)), JSON.stringify(x.files)); assert.ok(!x.mixed?.length, JSON.stringify(x.mixed)); await act('restore', { id: 'aaaaaaa2' }); assert.deepEqual([get('b.txt'), get('mine.txt')], [null, '老闆\n']);
+});
+test('前面的任務在做時，排隊的任務暫停後可以馬上繼續；剛按暫停就按繼續，系統自己等收尾', async t => {
+  const { how, open, see, until, call, act, pid, top, g } = await office(t, 4919, { OFFICE_LAG: 400 }), a = { id: 'aaaaaaa1' }, b = { id: 'aaaaaaa2' }; how('hang'); await open(); await act('resume', a); await pid();
+  await act('resume', b); await act('pause', b); assert.equal(await act('resume', b), '{"ok":true}', '前面那件在做，跟這件無關'); let x = await see(b.id); assert.deepEqual([x.paused, x.stage, x.note], [false, 'queued', '']);
+  how('ok'); await act('pause', a); assert.equal(await act('resume', a), '{"ok":true}', '不能叫老闆再按一次'); await until(a.id, x => x.stage === 'delivery' || x.paused); assert.equal((await see(a.id)).stage, 'delivery');
+  how('slow'); fs.rmSync(path.join(top, 'pid.txt'), { force: true }); await act('reject', { id: a.id, text: '再改' }); await pid(); await wait(1500); await act('pause', a); const twice = [act('resume', a), wait(30).then(() => act('resume', a))]; await until(a.id, x => !x.paused); await wait(300); await act('pause', a); await Promise.all(twice); await wait(1500); assert.equal((await see(a.id)).paused, true, '連按兩次繼續，不能蓋掉後來按的暫停');
+  const two = path.join(top, 'two'); g('clone', '-q', '.', two); const r = await Promise.all([1, 2].map(() => act('addProject', { path: two }))); // 連點兩下「加入」
+  assert.equal(r.filter(x => x === '{"ok":true}').length, 1, r.join()); assert.equal((await call('/api/events')).projects.filter(p => p.path.endsWith('two')).length, 1);
 });
 test('突然關掉、從頭做、切分支、存檔壞掉', async t => {
   const { data, top, how, open, crash, see, until, act, call, g, put, get, pid } = await office(t, 4894); let x; await open();
