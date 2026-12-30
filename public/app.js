@@ -145,7 +145,7 @@ function attach(list) {
   drawClips(); $('#chatIn').focus();
 }
 let sending = false;
-$('#chatForm').onsubmit = async e => { e.preventDefault(); if (sending) return; sending = true; try { await Promise.all(clips.map(f => f.wait)); const i = $('#chatIn'), t = i.value.trim(), ok = clips.filter(f => f.id); if ((t || ok.length) && await api('chat', { text: t, files: ok.map(f => f.id) })) { i.value = ''; for (const f of ok) clips.splice(clips.indexOf(f), 1); drawClips(); } } finally { sending = false; } };
+$('#chatForm').onsubmit = async e => { e.preventDefault(); if (sending) return; sending = true; try { await Promise.all(clips.map(f => f.wait)); const i = $('#chatIn'), t = i.value.trim(), ok = clips.filter(f => f.id); if (!t && !ok.length) { i.focus(); return toast(clips.length ? '檔案都沒收成功，換一個檔案，或先打幾個字' : '先打幾個字，或附上檔案再送出'); } if ((t || ok.length) && await api('chat', { text: t, files: ok.map(f => f.id) })) { i.value = ''; for (const f of ok) clips.splice(clips.indexOf(f), 1); drawClips(); } } finally { sending = false; } };
 $('#clipBtn').onclick = () => $('#clipIn').click(); $('#clipIn').onchange = e => { if (e.target.files.length) attach(e.target.files); e.target.value = ''; };
 const carries = e => [...e.dataTransfer?.types || []].includes('Files'); let away;
 addEventListener('dragover', e => { if (!carries(e)) return; e.preventDefault(); const no = $('#dlg').open; e.dataTransfer.dropEffect = no ? 'none' : 'copy'; $('#drop').hidden = no; clearTimeout(away); away = setTimeout(() => $('#drop').hidden = true, 400); });
