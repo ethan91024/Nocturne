@@ -1,7 +1,8 @@
 const $ = s => document.querySelector(s), TOKEN = $('meta[name=office-token]').content;
 let S = null, tab = 'chat', focusAgent = null; const keys = {}, drafts = {};
 const h = (t, a = {}, ...c) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a || {})) if (v == null || v === false) continue; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'value') e.value = v; else e.setAttribute(k, v === true ? '' : v); e.append(...c.flat().filter(x => x != null && x !== false && x !== '')); return e; };
-const toast = m => { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 6000); };
+// 用 popover 才會疊在開著的視窗上面；每次重新打開，才會排到最新開的視窗之上
+const toast = m => { const t = $('#toast'); t.textContent = m; if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); clearTimeout(toast.t); toast.t = setTimeout(() => t.hidePopover(), 6000); };
 async function api(name, body) { try { const r = await fetch('/api/' + name, { method: 'POST', headers: { 'content-type': 'application/json', 'x-office-token': TOKEN }, body: JSON.stringify(body || {}) }), j = await r.json(); if (!r.ok) throw new Error(j.error); return true; } catch (e) { toast(e.message === 'Failed to fetch' ? '辦公室沒有回應，請確認程式還開著' : e.message); return false; } }
 const btn = (label, fn, cls) => h('button', { type: 'button', class: cls, onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await fn(); } finally { b.disabled = false; } } }, label);
 const area = (key, ph) => h('textarea', { rows: 2, placeholder: ph, 'aria-label': ph, 'data-k': key, value: drafts[key] || '', oninput: e => drafts[key] = e.target.value });
