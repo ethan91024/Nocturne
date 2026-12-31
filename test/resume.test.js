@@ -202,7 +202,7 @@ test('員工跑過指令：沒進 Git 的檔案撞到不打斷，算老闆的並
   x = await until('aaaaaaa2', x => x.stage === 'delivery'); assert.ok(!x.files.some(f => ['b.txt', 'mine.txt'].includes(f.f)), JSON.stringify(x.files)); assert.ok(!x.mixed?.length, JSON.stringify(x.mixed)); await act('restore', { id: 'aaaaaaa2' }); assert.deepEqual([get('b.txt'), get('mine.txt')], [null, '老闆\n']);
 });
 test('前面的任務在做時，排隊的任務暫停後可以馬上繼續；剛按暫停就按繼續，系統自己等收尾', async t => {
-  const { how, open, see, until, call, act, pid, top, g } = await office(t, 4919, { OFFICE_LAG: 400 }), a = { id: 'aaaaaaa1' }, b = { id: 'aaaaaaa2' }; how('hang'); await open(); await act('resume', a); await pid();
+  const { how, open, see, until, call, act, pid, top, g } = await office(t, 4919, { OFFICE_LAG: 1200 /* 收尾拖久一點，才一定看得到「在等」 */ }), a = { id: 'aaaaaaa1' }, b = { id: 'aaaaaaa2' }; how('hang'); await open(); await act('resume', a); await pid();
   await act('resume', b); await act('pause', b); assert.equal(await act('resume', b), '{"ok":true}', '前面那件在做，跟這件無關'); let x = await see(b.id); assert.deepEqual([x.paused, x.stage, x.note], [false, 'queued', '']);
   how('ok'); await act('pause', a); assert.equal(await act('resume', a), '{"ok":true}', '不能叫老闆再按一次'); await until(a.id, x => x.stage === 'delivery' || x.paused); assert.equal((await see(a.id)).stage, 'delivery');
   how('hang'); fs.rmSync(path.join(top, 'pid.txt'), { force: true }); await act('reject', { id: a.id, text: '再改' }); await pid(); await wait(1500); await act('pause', a); const twice = [0, 20, 40, 60, 80].map(ms => wait(ms).then(() => act('resume', a))); await until(a.id, x => !x.paused); await wait(300); await act('pause', a); await Promise.all(twice); await wait(1500); assert.equal((await see(a.id)).paused, true, '連按兩次繼續，不能蓋掉後來按的暫停');
