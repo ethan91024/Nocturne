@@ -182,9 +182,15 @@ test('名額被別的專案佔滿：排隊時老闆改的算老闆的，也能�
   assert.equal(fs.readFileSync(path.join(src2, 'b.txt'), 'utf8'), 'b\n');
 });
 test('老闆剛好在員工停手時改了同一個檔案：分不開，但一定要講', async t => {
-  const { how, open, until, act, call, get, put, pid } = await office(t, 4912); how('late'); await open(); await act('resume', { id: 'aaaaaaa1' }); const run = await pid(); while (alive(run)) await wait(5);
+  const { top, how, open, until, act, call, get, put, pid } = await office(t, 4912); how('late'); await open(); await act('resume', { id: 'aaaaaaa1' }); const run = await pid(); while (alive(run)) await wait(5);
   const typing = setInterval(() => { try { put('new.txt', '員工\n老闆\n'); } catch {} }, 10); await wait(2500); clearInterval(typing); const x = await until('aaaaaaa1', x => x.stage === 'delivery' || x.clash);
   assert.equal(get('new.txt'), '員工\n老闆\n'); assert.ok(x.files.some(f => f.f === 'new.txt') || x.warnings.some(w => /分不清是誰改的.*new\.txt/.test(w)), JSON.stringify(x.warnings)); await act('restore', { id: 'aaaaaaa1' }); assert.equal(get('new.txt'), '員工\n老闆\n'); assert.match((await call('/api/events')).chat.at(-1).text, /我(也)?沒動：.*new\.txt/);
+  // 分不開之後員工又改了同一個檔案：還原只收得回後來那部分，不能說成全部還原了
+  const b = { id: 'aaaaaaa2' }; how('ok'); fs.rmSync(path.join(top, 'src', 'new.txt')); await act('resume', b); await until(b.id, x => x.stage === 'delivery'); put('new.txt', '員工\n老闆\n'); await act('reject', { ...b, text: '改' }); await until(b.id, x => x.clash); await act('resume', { ...b, keep: true }); await until(b.id, x => x.stage === 'delivery' && !x.busy); assert.equal(get('new.txt'), '員工\n'); assert.match(await act('restore', b), /ok/); assert.equal(get('new.txt'), '員工\n老闆\n');
+  const said = (await call('/api/events')).chat.at(-1).text; assert.match(said, /只收回後來改的.*new\.txt/); assert.match(said, /已還原 1 個檔案到開工前/);
+  // 同樣的事，但還沒交件就按「從頭做」：一樣要講
+  const c = { id: 'aaaaaaa3' }; how('report'); fs.rmSync(path.join(top, 'src', 'new.txt')); await act('resume', c); await till(() => get('new.txt') === '員工\n', '員工寫好檔案'); const again = setInterval(() => { try { put('new.txt', '員工\n老闆\n'); } catch {} }, 10); await till(() => fs.existsSync(path.join(top, 'at-report')), '員工停手'); await wait(500); clearInterval(again); await act('pause', c); assert.match(await act('redo', c), /ok/);
+  assert.match((await call('/api/events')).chat.findLast(x => /從頭做/.test(x.text)).text, /我沒動：.*new\.txt/);
 });
 test('員工改完檔案、還在寫回報的時候，老闆改的算老闆的，還原不會收回', async t => {
   const { how, open, until, act, call, get, put, top } = await office(t, 4916); how('report'); await open(); await act('resume', { id: 'aaaaaaa1' }); await till(() => fs.existsSync(path.join(top, 'at-report')), 'at-report');
