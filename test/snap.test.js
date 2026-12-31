@@ -21,6 +21,18 @@ test('只抽掉一步：後面的修改留著；同一段分不開就整個不�
   r = await snap.undo(src, dir, a, b, c); assert.deepEqual(r.clash, []); assert.equal(get('n.txt'), L([7, '二'], [9, '老闆'])); assert.equal(get('del.txt'), 'd\r\n'); assert.equal(get('d/new.txt'), null); assert.deepEqual([...fs.readFileSync(path.join(src, 'p.png'))], [0, 1, 2]); assert.deepEqual([...(await snap.list(src, dir, a, r.end)).keys()], ['n.txt']);
   const m = await snap.compare(src, dir, a, r.end); assert.deepEqual([m.moved, m.loose], [['n.txt'], []], '退回不能被當成老闆改的'); assert.deepEqual((await snap.undo(src, dir, b, a, r.end)).clash, []); assert.equal(get('n.txt'), L([2, '一'], [7, '二'], [9, '老闆'])); assert.equal(get('d/new.txt'), 'x');
 });
+test('換檔案時老闆剛好存檔不會被蓋掉；寫到一半被關掉可以照紀錄寫完', async t => {
+  const { src, dir, put, get } = setup(t), L = (...c) => { const l = [...'123456789']; for (const [i, s] of c) l[i - 1] = s; return l.join('\n') + '\n'; }; put('n.txt', L()); await snap.begin(src, dir); put('n.txt', L([2, '一'])); const v0 = await snap.seal(src, dir); put('n.txt', L([2, '二'])); put('card.txt', '二'); fs.rmSync(path.join(src, 'del.txt')); const v1 = await snap.seal(src, dir);
+  let n = 0, back = 0; const r = await snap.undo(src, dir, v0, v1, v1, { before: () => { if (!n++) put('n.txt', L([2, '二'], [8, '老闆'])); }, back: () => back++ }); assert.deepEqual([r.clash, n, back, get('n.txt'), get('card.txt'), get('del.txt')], [[], 2, 1, L([2, '一'], [8, '老闆']), null, 'd\r\n'], '算完才存的也要合進去'); // before 是寫檔前的最後一刻
+  assert.deepEqual([...(await snap.list(src, dir, v0, r.end)).keys()], [], '老闆剛存的不能算成員工的');
+  let put1; await assert.rejects(snap.undo(src, dir, v1, v0, r.end, { before: p => { put1 = p; throw new Error('突然關掉'); } }), /突然關掉/); assert.deepEqual([get('card.txt'), put1.length], [null, 3], '沒存好紀錄就不能動手');
+  put('n.txt', L([2, '二'], [8, '老闆'])); put('del.txt', '老闆中間改的'); await snap.patch(src, dir, put1); await snap.patch(src, dir, put1); assert.deepEqual([get('n.txt'), get('card.txt'), get('del.txt')], [L([2, '二'], [8, '老闆']), '二', '老闆中間改的'], '寫過的不重寫，老闆改過的不碰');
+});
+test('別版改了 .gitignore 讓老闆的檔案露出來：換回去、換過去、還原都不能動到它', async t => {
+  const { src, dir, put, get } = setup(t); put('docs/k.md', '老闆'); put('build/big.bin', '老闆'); const { base } = await snap.begin(src, dir); put('a.txt', '一'); const v0 = await snap.seal(src, dir); snap.touch(src, dir, '.gitignore', base, v0); put('.gitignore', 'x/\n'); put('own.txt', '員工'); const v1 = await snap.seal(src, dir), all = () => [get('docs/k.md'), get('build/big.bin'), get('own.txt'), get('.gitignore')];
+  let r = await snap.undo(src, dir, v0, v1, v1); assert.deepEqual(all(), ['老闆', '老闆', null, 'docs/\nbuild/\n']); const c = await snap.compare(src, dir, base, r.end); assert.deepEqual([c.moved, c.loose], [[], []]);
+  put('docs/k.md', '老闆又改'); r = await snap.undo(src, dir, v1, v0, r.end); assert.deepEqual(all(), ['老闆又改', '老闆', '員工', 'x/\n']); await snap.restore(src, dir, base, r.end); assert.deepEqual(all(), ['老闆又改', '老闆', null, 'docs/\nbuild/\n']);
+});
 test('老闆中途改了圖片也接得下去；做到一半那一步不會算進老闆的修改', async t => {
   const { src, dir, put, get } = setup(t); put('p.png', Buffer.from([0, 1])); const { base } = await snap.begin(src, dir), s0 = await snap.seal(src, dir); put('p.png', Buffer.from([0, 2])); put('add.txt', '員工'); const mark = await snap.seal(src, dir); put('p.png', Buffer.from([0, 3])); put('中文.txt', '老闆');
   const r = await snap.adopt(src, dir, base, mark, await snap.compare(src, dir, base, mark), [s0]); assert.deepEqual(r.mixed, ['p.png']); const to = await snap.seal(src, dir); assert.deepEqual([...(await snap.list(src, dir, r.also[0], to)).keys()], ['add.txt']);
