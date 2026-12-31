@@ -97,3 +97,4 @@ pre{max-height:300px;overflow:auto;margin:8px 0 0;padding:12px 14px;background:#
 .talk{position:static;margin:12px 0 0;padding:0;background:none;box-shadow:none}.said b{margin-left:8px;font-weight:400;color:var(--lamp)}
 .steps .off span{text-decoration:line-through}.steps .off i{background:#a8543f}.steps button{flex:none;padding:3px 10px;font-size:12px}
 .form .steps li{color:var(--ink)}.form .steps small,.form .steps .off{color:var(--soft)}
+.pick{display:flex;gap:10px;align-items:center;justify-content:space-between;margin:0 0 6px;padding:9px 12px;background:var(--raise);clip-path:var(--cut)}.pick:first-of-type{margin-top:10px}.pick.on{box-shadow:inset 0 0 0 2px #2f5a47}.pick small{display:block;color:var(--soft)}.pick em{margin-left:8px;padding:0 6px;background:#2f5a47;color:#fff;font-size:12px;font-style:normal}.pick>:last-child{flex:none}.form .pick{background:var(--paper)}
