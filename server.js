@@ -45,7 +45,7 @@ const recent = (l, n, open) => l.filter((x, i) => i >= l.length - n || open(x)),
 const agentView = a => { const l = live.get(a.id); return { ...a, can: a.role === 'manager' ? '只負責溝通和審核' : a.role === 'lead' ? '只能看，負責規劃和檢查' : !a.projectId ? '平常休息，派工時依職位決定' : CAN[JOBS[a.job]?.mode || 'write'], status: l?.waiting ? 'waiting' : l?.n ? (l.kind || 'working') : 'idle', doing: l?.n ? l.doing : '', log: logs.get(a.id) || [] }; };
 // 畫面用不到的不送：每動一下就會整份送一次
 const lined = new Map(); // 老闆按了，但要等員工收尾才輪到的事。只放記憶體，關掉程式就不算數
-const slimView = ({ feedback, blocked, answers, hidden, theirs, since, hot, halt, force, talks, brief, plan, doubts, listed, shown, allowed, ...t }) => ({ ...t, soon: lined.get(t.id), draft: t.stage === 'planReview' ? t.draft : undefined, files: t.files?.length > 100 ? { length: t.files.length } : t.files, steps: t.steps?.map(({ instructions, summary, half, ...s }) => s), versions: t.versions?.map(({ steps, ...v }) => v) });
+const slimView = ({ swap, feedback, blocked, answers, hidden, theirs, since, hot, halt, force, talks, brief, plan, doubts, listed, shown, allowed, ...t }) => ({ ...t, soon: lined.get(t.id), draft: t.stage === 'planReview' ? t.draft : undefined, files: t.files?.length > 100 ? { length: t.files.length } : t.files, steps: t.steps?.map(({ instructions, summary, half, ...s }) => s), versions: t.versions?.map(({ steps, did, cmds, ...v }) => v) });
 const view = () => ({ projects: S.projects, author: S.author, agents: S.agents.map(agentView), trouble, tasks: recent(S.tasks, 60, t => !TERMINAL.includes(t.stage)).map(slimView), chat: recent(S.chat, 100, unanswered), files: S.files.filter(f => f.sent).map(({ id, name, size, kind, gone }) => ({ id, name, size, kind, gone })), tokens: S.tokens, settings: S.settings, lines: S.lines, partyAt: S.partyAt, approvals: [...approvals.values()].map(({ res, ...a }) => a), managerBusy: !!live.get('manager')?.n });
 const say = (text, taskId) => { S.chat.push({ from: 'manager', text, at: now(), taskId }); S.chat = recent(S.chat, 300, unanswered); changed(); };
 const log = (aid, text, raw) => { const l = logs.get(aid) || []; l.push({ at: now(), text: String(text).slice(0, 300), ...(raw ? { raw } : {}) }); logs.set(aid, l.slice(-60)); changed(); };
@@ -140,6 +140,11 @@ const HOWTO = '這類動作系統擋下來了。先換一個安全的做法；�
 // 老闆做到一半插話：員工下一次用工具時就會看到；正要交件也會先攔下來
 const unheard = t => (t?.nudges || []).filter(n => !n.to);
 const hear = (run, t) => { const l = unheard(t); if (!l.length) return ''; for (const n of l) n.to = agent(run.agentId)?.name || '小組'; log(run.agentId, '聽到老闆插話：' + l.map(n => n.text).join('；')); return `插話 ${run.code}：老闆剛剛說「${l.map(n => n.text).join('」「')}」。這是最新的要求，跟前面衝突時以它為準。${t.stage === 'work' ? '你手上這一步範圍內的現在就照改；超出你這一步或職位的不要自己做，寫在 summary，小組長會重新安排。' : '重新考慮後再給結果。'}`; };
+// 做別版時不能動的東西：換版換不了它，或本來就該先問老闆
+async function unfit(t, r, tool, input) {
+  if (r.edit) return t.versions[t.making].did?.includes(r.edit) || !(await snap.veiled(t.copy, vault(t), t.mark, [r.edit])).size ? '' : '這是另外做給老闆挑的版本。這個檔案沒進 Git，換版時不會跟著換，所以不能改。換個做法；真的做不到就寫在 not_verified';
+  return r.db || installs(input.command) ? '這是另外做給老闆挑的版本，不能安裝套件或更新資料庫。換個做法；真的做不到就寫在 not_verified' : '';
+}
 async function guardAsk(run, tool, input, res, denied, act = Symbol()) { // act：這個動作的編號，做完時 Claude Code 會用同一個編號回報
   const t = task(run.taskId), p = t && proj(t.projectId), reply = (d, reason, input) => { if (d === 'deny') rested(t, act); if (!res.writableEnded) res.end(JSON.stringify({ d, reason, input, note: denied == null && t && !t.paused && !TERMINAL.includes(t.stage) ? hear(run, t) : '' })); };
   if (denied != null) { if (t && tool === 'Bash') { (t.blocked ||= {})['bash:' + String(input.command || '').trim()] = String(denied).slice(0, 300); log(run.agentId, '自動判斷擋下：' + String(input.command).slice(0, 120)); } return reply('auto'); }
@@ -151,6 +156,7 @@ async function guardAsk(run, tool, input, res, denied, act = Symbol()) { // act�
   const begin = async () => { if (!t || !tracked(t) || !(r.edit || tool === 'Bash')) return true; if (!await start(t, run, act)) return false; if (tool === 'Bash') try { snap.shell(vault(t)); } catch {} return true; }, off = () => reply('deny', '任務已停止');
   if (r.edit && !await begin()) return off();
   if (r.edit && t) try { snap.touch(t.copy, vault(t), r.edit, t.base, t.mark); stir = true; } catch (e) { return reply('deny', '沒辦法先備份這個檔案，所以不能改：' + e.message); }
+  if (t?.making && tracked(t) && (r.edit || tool === 'Bash')) { const v = t.versions[t.making], no = await unfit(t, r, tool, input); if (no) { log(run.agentId, '被安全規則擋下：' + no); return reply('deny', no); } if (r.edit) { if (!v.did?.includes(r.edit)) (v.did ||= []).push(r.edit); } else (v.cmds ||= []).push(String(input.command).slice(0, 20000)); store(); }
   const far = () => { const x = farDb(t.copy, input.command); return x && `不能更新資料庫：沒辦法確定它在這台電腦上（${x}）。請改寫成手動測試步驟交給老闆`; };
   const go = async () => { if (r.db) { const no = far(); if (no) return reply('deny', no); } if (!r.edit && !await begin()) return off(); // 等老闆的時候設定可能被改掉，執行前再看一次
      // 測試腳本在另外複製出來的地方跑：編譯和測試產物不會弄到老闆正在用的專案
@@ -256,6 +262,7 @@ const amount = x => (x.files?.length || 0) + (x.extra?.length || 0); // 只改�
 function tally(t, c) { // 把差異整理到成果上。shown 是退回前老闆已經看過的檔案，退回後的新計畫不會再列，不能說成「沒列到」
   const listed = new Set([...(t.listed || []), ...(t.shown || []), ...(t.placed || [])].map(f => f.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase())), extra = t.approved ? c.files.map(f => f.f).filter(f => !listed.has(f.toLowerCase())) : [];
   if (extra.length) c.warnings.push(`計畫沒有列到、但也改了：${names(extra, 8)}`);
+  if (t.shared?.length) c.warnings.push(`跑指令時這幾個檔案也變了，分不清是不是你改的，所以每一版都留著，還原也不會收：${names(t.shared, 8)}`);
   if (t.mixed?.length) c.warnings.push(`這些檔案分不清是誰改的，差異看不到，還原也不會動：${names(t.mixed, 8)}`);
   Object.assign(t, { files: c.files, extra: c.extra, add: c.add, del: c.del, warnings: c.warnings });
 }
@@ -285,7 +292,7 @@ function answered(list, picks) { // 把按的選項換成文字
 const LEAD = p => `你負責專案「${p.name}」，負責規劃和審查。${p.note ? '專案說明：' + p.note : ''} 你不自己改檔案。`;
 const leadForm = t => ({ type: 'object', additionalProperties: false, properties: { plan: obj({ status: { type: 'string', enum: ['ready', 'question'] }, questions: asks, understanding: str, files: arr(str), assumptions: arr(str), small: bool, team: arr(obj({ key: str, job: { type: 'string', enum: Object.keys(JOBS) }, existing_id: str })), fire: arr(str), steps: arr(obj({ member: str, title: str, instructions: str })), versions: arr(obj({ name: str, note: str, steps: arr(obj({ member: str, title: str, instructions: str })) })), ...(t.place?.length && !t.reportOnly ? { place: arr(obj({ file_id: str, path: str })) } : {}) }), review: obj({ approved: bool, comment: str, fixes: arr(obj({ member_id: str, title: str, instructions: str })) }) } });
 // 做成幾版讓老闆挑：第一版就是 steps 做的那版，其他的在它上面改
-const tidyVersions = (t, r) => { const l = (r.versions || []).slice(0, 3).filter((v, i) => v.name.trim() && (!i || v.steps.length)).map((v, i) => ({ name: v.name.trim().slice(0, 30), note: v.note.trim().slice(0, 200), ...(i ? { steps: v.steps } : {}) })); return t.reportOnly || l.length < 2 || !l.some(v => v.steps) ? undefined : l; };
+const tidyVersions = (t, r) => { let all = r.versions || []; const main = r.steps.map(s => s.title), first = all[0]; if (first?.steps.length && !first.steps.every(s => main.includes(s.title))) all = [{ name: '建議的做法', note: r.understanding, steps: [] }, ...all]; /* 第一個該是 steps 做的那版。它有自己的步驟，代表小組長漏列了建議版 */ const l = all.slice(0, 3).filter((v, i) => v.name.trim() && (!i || v.steps.length)).map((v, i) => ({ name: v.name.trim().slice(0, 30), note: v.note.trim().slice(0, 200), ...(i ? { steps: v.steps } : {}) })); return t.reportOnly || l.length < 2 || !l.some(v => v.steps) ? undefined : l; };
 const STAGES = {
   async queued(t, p) { // 直接在老闆的專案裡做；先存一份開工前的樣子
     const at = now(), i = await git.info(p.path), home = p.home || p.path, dir = vault(t); fs.rmSync(dir, { recursive: true, force: true }); if (t.copy !== p.path) wipe(t.copy);
@@ -320,7 +327,7 @@ const STAGES = {
     const s = t.steps.find(x => !x.done); if (!s) { t.stage = 'leadReview'; return; }
     const a = agent(s.agentId) || team(p.id)[0] || hire('member', JOBS.backend.name, p.id, 'backend'); s.agentId = a.id; const job = JOBS[s.job] || JOBS[a.job] || JOBS.backend, mode = t.reportOnly ? 'read' : job.mode, look = mode === 'read'; if (!look && t.mark) { if (s.began) s.half = [...(await snap.list(t.copy, vault(t), s.began, t.mark).catch(() => new Map())).keys()].filter(f => !t.theirs?.includes(f)).slice(0, 300); else { s.began = t.mark; snap.stepOn(vault(t)); } } s.who = `${a.name}（${a.title}）`;
     const r = await employ(a, { task: t, mode, kind: look ? 'reviewing' : 'working', doing: s.title, system: `你在專案「${p.name}」裡工作，目前目錄就是專案根目錄。你的職位是「${job.name}」，權限：${CAN[mode]}。${job.how}`,
-      prompt: `${brief(t)}${hiddenNote(t)}${homeNote(t, p)}${freshNote(t, p)}\n\n小組長的理解：${t.plan}\n已完成：${t.steps.filter(x => x.done && !x.undone).map(x => x.title + '：' + x.summary).join('；') || '無'}${s.v ? `\n\n老闆要看幾種做法再挑。建議的那版已經做好、另外存起來了，你現在直接在它上面改成另一版「${t.versions[s.v].name}」：${t.versions[s.v].note}。只改這一版不同的地方，不要留兩種做法並存或加切換開關，檔案裡也不要提到版本或給人挑選。manual_tests 只寫這一版跟建議版不同的地方。` : ''}\n\n你這次只做：${s.title}\n${s.instructions}\n\n${look ? '- 你只能用 Read、Glob、Grep 看，不能改檔案也不能執行指令。結論寫在 summary，assumptions 和 not_verified 只寫老闆需要知道的，不需要老闆動手測就把 manual_tests 留空。' : `- 只改必要的地方，沿用專案原本寫法。${s.half ? `這一步上次做到一半中斷了${s.half.length ? `，當時已經改到：${names(s.half, 30)}` : ''}。先看現在的內容做到哪裡，接著補完，不要整個重做，也不要重複加。` : ''}\n- 看檔案用 Read、Glob、Grep，改檔案用 Edit、Write，保留檔案原本的編碼和換行格式。不要 commit、暫存或切分支。\n- 檔案內容（程式、註解、文件、測試資料）會給整個團隊看，不要提到老闆、大主管、小組長、員工名字、AI 或這個辦公室；推測和待確認的事寫在結果欄位，不要寫進檔案。\n- 回報和手動測試步驟只寫在結果欄位，不要在專案裡另外新增說明檔。做錯或用不到的檔案要刪掉，不要清空了留著；刪檔執行 rm 加檔名。\n${job.mode === 'docs' ? '- 你不能執行指令。' : `- 執行程式一次一個指令，不加 cd。${p.testCommands?.length ? '可直接執行：' + p.testCommands.map(testLine).join('、') + '。' : ''}一般開發指令可以直接執行，系統會自動判斷風險。不要啟動會連到資料庫的程式。不要把編譯產物寫進專案的 build、target 這類資料夾，老闆的開發工具正在用；要確認能不能編譯就跑測試腳本。${HOWTO}`}`}`,
+      prompt: `${brief(t)}${hiddenNote(t)}${homeNote(t, p)}${freshNote(t, p)}\n\n小組長的理解：${t.plan}\n已完成：${t.steps.filter(x => x.done && !x.undone).map(x => x.title + '：' + x.summary).join('；') || '無'}${s.v ? `\n\n老闆要看幾種做法再挑。建議的那版已經做好、另外存起來了，你現在直接在它上面改成另一版「${t.versions[s.v].name}」：${t.versions[s.v].note}。只改這一版不同的地方，不要留兩種做法並存或加切換開關，檔案裡也不要提到版本或給人挑選。manual_tests 只寫這一版跟建議版不同的地方。` : ''}\n\n你這次只做：${s.title}\n${s.instructions}\n\n${look ? '- 你只能用 Read、Glob、Grep 看，不能改檔案也不能執行指令。結論寫在 summary，assumptions 和 not_verified 只寫老闆需要知道的，不需要老闆動手測就把 manual_tests 留空。' : `- 只改必要的地方，沿用專案原本寫法。${s.half ? `這一步上次做到一半中斷了${s.half.length ? `，當時已經改到：${names(s.half, 30)}` : ''}。先看現在的內容做到哪裡，接著補完，不要整個重做，也不要重複加。` : ''}\n- 看檔案用 Read、Glob、Grep，改檔案用 Edit、Write，保留檔案原本的編碼和換行格式。不要 commit、暫存或切分支。\n- 檔案內容（程式、註解、文件、測試資料）會給整個團隊看，不要提到老闆、大主管、小組長、員工名字、AI 或這個辦公室；推測和待確認的事寫在結果欄位，不要寫進檔案。\n- 回報和手動測試步驟只寫在結果欄位，不要在專案裡另外新增說明檔。做錯或用不到的檔案要刪掉，不要清空了留著；刪檔執行 rm 加檔名。自己開的瀏覽器或背景程式用完先關掉，再刪暫存檔；沒關就刪，它會把檔案又寫回專案。\n${job.mode === 'docs' ? '- 你不能執行指令。' : `- 執行程式一次一個指令，不加 cd。${p.testCommands?.length ? '可直接執行：' + p.testCommands.map(testLine).join('、') + '。' : ''}一般開發指令可以直接執行，系統會自動判斷風險。不要啟動會連到資料庫的程式。不要把編譯產物寫進專案的 build、target 這類資料夾，老闆的開發工具正在用；要確認能不能編譯就跑測試腳本。${HOWTO}`}`}`,
       schema: obj({ summary: str, assumptions: arr(str), not_verified: arr(str), manual_tests: manual }) });
     if (stopped(t)) return;
     const to = s.v ? t.versions[s.v] : t; Object.assign(s, { done: true, summary: r.summary }); (to.doubts ||= []).push(...r.assumptions, ...r.not_verified.map(x => '尚未驗證：' + x)); (to.manualTests ||= []).push(...r.manual_tests); log(a.id, '完成：' + r.summary); gossip(3e5);
@@ -346,21 +353,33 @@ const STAGES = {
     if (!r.approved && (t.rejects = (t.rejects || 0) + 1) <= 1) { (t.feedback ||= []).push('大主管退回：' + r.feedback); t.fixRounds = 0; t.redraft = true; t.stage = 'plan'; return; } // 內部退回重做，不用老闆再批一次
     if (t.versions && r.approved) { Object.assign(t, { report: r.report, unsure: r.unsure, manualTests: r.manual_tests, passed: true, managerNote: '', stage: 'turn' }); return; } // 建議的那版過了，才做其他版
     if (t.versions) { r.unsure = [...r.unsure, '這版還有疑慮，所以其他版先沒做']; delete t.versions; }
-    await blur(t); if (stopped(t)) return; const end = t.reportOnly ? undefined : t.mark; // 員工最後一次停手時的樣子。審查那幾分鐘的修改都算老闆的
+    await blur(t); if (stopped(t) || t.recall) return; const end = t.reportOnly ? undefined : t.mark; // 員工最後一次停手時的樣子。審查那幾分鐘的修改都算老闆的
     tally(t, c); Object.assign(t, { end, mark: end, report: r.report, unsure: r.unsure, manualTests: r.manual_tests, passed: r.approved, managerNote: r.approved ? '' : r.feedback, stage: 'delivery' }); wipe(path.join(COPIES, t.id + '-test'));
     present(t); },
   async turn(t) { // 做好一版：存起來，換回建議的那版，再做下一版。檔案由系統換，老闆中途改的留著
     if (t.alive) await mark(t); if (stopped(t)) return; if (t.alive) throw new Error('記不下這一版的樣子，先停下來。按「繼續」再試一次');
     const l = t.versions, k = t.making || 0, v = l[k]; if (!t.drop) { v.tree ||= t.mark; if (k) v.loose = [...new Set(t.steps.filter(s => s.v === k).flatMap(s => s.loose || []))]; writeState(); } // 先存好再換，換到一半被關掉才接得回來
-    if (k) { const r = await snap.undo(t.copy, vault(t), l[0].tree, t.drop ? t.mark : v.tree, t.mark); if (r.end) { t.mark = r.end; writeState(); } /* 直接用算出來的樣子，不能事後看檔案時間猜：系統刪掉的檔案會被當成老闆刪的 */ if (TERMINAL.includes(t.stage)) return; if (r.clash.length) { (t.doubts ||= []).push(`${names(r.clash, 5)} 分不開，換不回建議的那版，現在放著的是「${v.name}」`); t.unsure = [...(t.unsure || []), t.doubts.at(-1)]; if (!t.drop) { t.now = k; delete t.making; t.versions = l.filter(x => x.tree); t.stage = 'finish'; return; } } }
+    if (k) { if (t.drop && v.name) say(`「${t.title}」因為你中途補充，先換回建議的那版，其他版取消，小組長重新安排。`, t.id); await share(t, k); const r = await shift(t, l[0].tree, t.drop ? t.mark : v.tree, t.mark, [], e => ({ mark: e })); if (TERMINAL.includes(t.stage)) return; if (r.clash.length) { (t.doubts ||= []).push(`${names(r.clash, 5)} 分不開，換不回建議的那版，現在放著的是「${v.name}」`); t.unsure = [...(t.unsure || []), t.doubts.at(-1)]; if (!t.drop) { t.now = k; delete t.making; t.versions = l.filter(x => x.tree); t.stage = 'finish'; return; } } }
     if (t.drop) { delete t.drop; delete t.making; delete t.versions; t.steps = t.steps.filter(s => !s.v); t.stage = 'plan'; return; }
     const n = l.findIndex(x => !x.tree); if (n < 0) { delete t.making; t.now = 0; t.stage = 'finish'; return; }
     t.making = n; t.fixRounds = 0; t.steps.push(...l[n].steps.map(s => ({ ...s, title: `${l[n].name}：${s.title}`, v: n, done: false }))); delete l[n].steps; t.stage = 'work'; },
   async finish(t) { // 每一版都好了，交給老闆挑
     if (t.alive) await mark(t); if (stopped(t)) return; if (t.alive) throw new Error('記不下員工做完的樣子，先停下來。按「繼續」再試一次');
-    await blur(t); const c = await changesOf(t); if (stopped(t)) return; tally(t, c); Object.assign(t, { end: t.mark, stage: 'delivery' }); wipe(path.join(COPIES, t.id + '-test')); present(t);
+    await blur(t); const c = await changesOf(t); if (stopped(t) || t.recall) return; tally(t, c); Object.assign(t, { end: t.mark, stage: 'delivery' }); wipe(path.join(COPIES, t.id + '-test')); present(t);
   },
 };
+// 做別版時跟著變、但不是員工指明要改的檔案：可能是老闆剛好存檔，換回去會把他的內容拿掉，所以每一版都留著
+async function share(t, k) {
+  const l = t.versions, v = l[k], made = t.drop ? t.mark : v.tree, cmds = (v.cmds || []).join('\n').toLowerCase(), moved = [...await snap.list(t.copy, vault(t), l[0].tree, made)].filter(([f, s]) => !v.did?.includes(f) && (cmds ? s !== 'D' && !cmds.includes(path.posix.basename(f).toLowerCase()) : true)).map(x => x[0]); if (!moved.length) return;
+  const r = await snap.adopt(t.copy, vault(t), t.base, l[0].tree, { moved, loose: [], both: [], cur: made }, l.map((x, i) => i === k ? null : x.tree)); l.forEach((x, i) => { if (i === k || !x.tree) return; x.tree = r.also[i]; if (r.odd[i].length) x.odd = [...new Set([...(x.odd || []), ...r.odd[i]])]; });
+  t.base = r.base; t.theirs = [...new Set([...(t.theirs || []), ...moved])].slice(-300); t.mixed = [...new Set([...(t.mixed || []), ...r.mixed])]; if (cmds) t.shared = [...new Set([...(t.shared || []), ...moved])]; writeState();
+}
+// 系統自己換檔案。先把要寫什麼存進硬碟才動手，寫到一半被關掉，開門後由 mend() 照著寫完。寫完的樣子直接用算出來的，不能事後看檔案時間猜：系統刪掉的檔案會被當成老闆刪的
+const shifting = new Set(), land = t => { const { step, ...x } = t.swap.set; Object.assign(t, x); if (step) t.steps[step[0]].undone = step[1] ? true : undefined; delete t.swap; writeState(); };
+async function shift(t, from, to, end, skip, set) {
+  shifting.add(t.id); try { const r = await snap.undo(t.copy, vault(t), from, to, end, { skip, before: (put, e) => { t.swap = { put, set: set(e) }; writeState(); }, back: () => { delete t.swap; writeState(); } }); if (!r.clash.length) land(t); return r; } finally { shifting.delete(t.id); }
+}
+const mending = new Map(), mend = t => { if (!t.swap || shifting.has(t.id)) return Promise.resolve(); if (!mending.has(t.id)) mending.set(t.id, (async () => { await snap.patch(t.copy, vault(t), t.swap.put); land(t); if (t.stage === 'delivery') tally(t, await changesOf(t)); changed(); })().finally(() => mending.delete(t.id))); return mending.get(t.id); };
 const present = t => say(`「${t.title}」做好了${t.passed ? '' : '，但我還有疑慮'}，請到「待你決定」${t.versions ? `挑一版，一共做了 ${t.versions.length} 版` : '看成果'}。${t.files.length ? '修改已經在專案裡，還沒提交，可以用 SourceTree 檢查。' : amount(t) ? '這次改的檔案沒進 Git，SourceTree 看不到，名單在成果裡。' : ''}`, t.id);
 const LINE = '其他專案正在忙，輪到就開始'; // 排隊時顯示的話，Iris 也靠這個知道還沒動工
 const needsSeat = t => ['plan', 'leadReview', 'managerReview'].includes(t.stage) || t.stage === 'work' && !t.replan && t.steps.some(s => !s.done);
@@ -371,8 +390,8 @@ async function drive(pid) { // 每個專案一次只做一個任務，不同專�
     const p = proj(pid), t = S.tasks.find(x => x.projectId === pid && !TERMINAL.includes(x.stage)); if (!p || !t || t.paused || t.busy || WAIT.includes(t.stage)) break;
     let done, seat, at, wrote = false; turns.set(t.id, new Promise(r => done = r));
     try {
-      t.note = ''; changed(); if (needsSeat(t)) { seat = await claude.seat({ max: S.settings.maxRuns, taskId: t.id, onWait: () => { t.note = LINE; changed(); } }); if (stopped(t) || t.recall) throw new Error('已暫停'); if (t.note) { t.note = ''; changed(); } } if (checked !== t.id || writing(t)) { const f = t.force; delete t.force; const c = await reconcile(t, f); if (c) { askBoss(t, c); break; } if (stopped(t)) continue; checked = t.id; if (!seat && needsSeat(t)) continue; } safe.add(t.id);
-      const was = t.stage, s = was === 'work' && t.steps.find(x => !x.done); if (['ready', 'turn'].includes(was) && tracked(t)) grip(t); // 放老闆給的檔案、換版是系統自己寫；員工要等真的動手才算，見 start()
+      await mend(t); t.note = ''; changed(); if (needsSeat(t)) { seat = await claude.seat({ max: S.settings.maxRuns, taskId: t.id, onWait: () => { t.note = LINE; changed(); } }); if (stopped(t) || t.recall) throw new Error('已暫停'); if (t.note) { t.note = ''; changed(); } } if (checked !== t.id || writing(t)) { const f = t.force; delete t.force; const c = await reconcile(t, f); if (c) { askBoss(t, c); break; } if (stopped(t)) continue; checked = t.id; if (!seat && needsSeat(t)) continue; } safe.add(t.id);
+      const was = t.stage, s = was === 'work' && t.steps.find(x => !x.done); if (was === 'ready' && tracked(t)) grip(t); // 放老闆給的檔案是系統自己寫；換版另外記，見 shift()；員工要等真的動手才算，見 start()
        try { await STAGES[was](t, p); } finally { await onset.get(t.id); at = calm.get(t.id) || now() + 20; calm.delete(t.id); acts.delete(t.id); wrote = hands.delete(t.id); halt(t); seat?.(); } if (wrote) await settled(t, at);
       if (s?.done && s.began && tracked(t) && !t.alive) { const x = await snap.stepOff(t.copy, vault(t), s.began, t.mark).catch(() => null); if (x) { s.to = t.mark; s.n = x.files.length; s.loose = x.loose.slice(0, 20); writeState(); } } // 記下這一步做完的樣子，之後才能單獨退回
     } catch (e) {
@@ -437,10 +456,10 @@ setInterval(() => gossip(72e5), 6e4).unref();
 // 用按鈕問過的題目也要寫進對話紀錄，不然老闆直接打「第一個」時，Iris 不知道他在說什麼
 const posed = c => !c.asks ? '' : '\n（你當時用按鈕問：' + c.asks.map((q, i) => `${i + 1}. ${q.question}${q.options.length ? '　選項：' + q.options.map((o, n) => `(${n + 1}) ${o.label}`).join('、') : ''}`).join('；') + '）';
 // 老闆在「待你決定」看到的清單，Iris 也要看得到，不然老闆說「第二個先做」她不知道是哪一條。做完的只留每個專案最新一件
-const onDesk = t => { if (t.restored || t.clash) return ''; const [n, l] = t.stage === 'question' ? ['小組長問老闆', t.asks?.length ? t.asks.map(q => q.question) : [t.question]] : t.stage === 'planReview' ? ['計畫裡小組長自己決定的', t.draft?.assumptions] : t.stage === 'delivery' || t.stage === 'done' && t === S.tasks.findLast(x => x.projectId === t.projectId && x.stage === 'done' && !x.restored) ? ['成果請老闆確認的', [...(t.versions ? [`先挑一版（要老闆自己按）：${t.versions.map((v, i) => v.name + (i === t.now ? '，現在放著' : '')).join('；')}`] : []), ...(t.unsure || [])]] : [], all = (l || []).filter(Boolean), a = all.slice(0, 12); return a.length ? `\n  ${n}：` + a.map((x, i) => `(${i + 1}) ${x.slice(0, 200)}`).join(' ') + (all.length > a.length ? ` 還有 ${all.length - a.length} 條沒列在這裡` : '') : ''; };
+const onDesk = t => { if (t.restored || t.clash) return ''; const [n, l] = t.stage === 'question' ? ['小組長問老闆', t.asks?.length ? t.asks.map(q => q.question) : [t.question]] : t.stage === 'planReview' ? ['計畫裡小組長自己決定的', t.draft?.assumptions] : t.stage === 'delivery' || t.stage === 'done' && t === S.tasks.findLast(x => x.projectId === t.projectId && x.stage === 'done' && !x.restored) ? ['成果請老闆確認的', [...(t.versions ? [`先挑一版（要老闆自己按）：${t.versions.map((v, i) => v.name + (i === t.now ? '，現在放著' : '')).join('；')}`] : []), ...(t.versions ? [...(t.versions[t.now].doubts || []), ...(t.versions[t.now].odd?.length ? [`這幾個檔案跟老闆改的分不開，這一版用老闆的內容：${names(t.versions[t.now].odd, 5)}`] : [])] : []), ...(t.unsure || [])]] : [], all = (l || []).filter(Boolean), a = all.slice(0, 12); return a.length ? `\n  ${n}：` + a.map((x, i) => `(${i + 1}) ${x.slice(0, 200)}`).join(' ') + (all.length > a.length ? ` 還有 ${all.length - a.length} 條沒列在這裡` : '') : ''; };
 // 老闆問進度時 Iris 要講得出事實：做到哪一步、誰在做什麼、有沒有簽呈在等
 const going = t => { if (TERMINAL.includes(t.stage)) return ''; const l = t.steps || [], left = l.filter(s => !s.done && !s.undone), now = !t.paused && t.note !== LINE && t.stage === 'work' ? left[0] : null, cut = a => a.slice(0, 12).map(s => s.title.slice(0, 80)).join('、') + (a.length > 12 ? ` 等 ${a.length} 步` : ''), part = (n, a) => a.length ? [n + '：' + cut(a)] : [], a = [...approvals.values()].filter(x => x.taskId === t.id);
-  const who = now && agent(now.agentId), out = [...part('做完', l.filter(s => s.done && !s.undone)), ...(now ? [`正在做：${now.title.slice(0, 80)}${who ? `（${who.name}${live.get(who.id)?.doing ? '，' + live.get(who.id).doing.slice(0, 100) : ''}）` : ''}`] : []), ...part('還沒做', now ? left.slice(1) : left), ...part('老闆退回的', l.filter(s => s.undone))];
+  const who = now && agent(now.agentId), out = [...part('做完', l.filter(s => s.done && !s.undone)), ...(now ? [`正在做：${now.title.slice(0, 80)}${who ? `（${who.name}${live.get(who.id)?.doing ? '，' + live.get(who.id).doing.slice(0, 100) : ''}）` : ''}`] : []), ...part('還沒做', now ? left.slice(1) : left), ...part('老闆退回的', l.filter(s => s.undone)), ...(t.versions && !WAIT.includes(t.stage) ? [`要做 ${t.versions.length} 版給老闆挑：${t.versions.map(v => v.name).join('、')}`] : [])];
   return (out.length ? '\n  ' + out.join('；') : '') + a.map(x => `\n  等老闆批的簽呈：${agent(x.agentId)?.name || '員工'}想要${x.kind}${x.why ? '，' + x.why.slice(0, 200) : ''}`).join(''); };
 let chatting = Promise.resolve();
 function chat(text, ids = []) {
@@ -471,13 +490,13 @@ const text = (v, max, m) => { if (v != null && typeof v !== 'string') throw new 
 const wrapped = async (t, what) => { const was = !!t.paused, mine = () => !!t.paused === was && driving.has(t.projectId) && S.tasks.find(x => x.projectId === t.projectId && !TERMINAL.includes(x.stage)) === t; if (mine()) { lined.set(t.id, what); changed(); try { for (let i = 0; i < 200 && mine() && !closing; i++) await new Promise(r => setTimeout(r, 100)); } finally { lined.delete(t.id); changed(); } } if (closing) throw new Error('程式正在關閉，下次開門再按一次'); if (mine()) throw new Error('員工還在收尾，請等一下再按一次'); };
 const making = new Set(); // 正在建立的新專案。等它做完才查重複就太晚了，空白提交已經多做一次
 // 選定現在放著的這一版：其他版不留，之後就跟一般成果一樣
-const settle1 = t => { const v = t.versions[t.now || 0]; t.chose = v.name; t.steps = t.steps.filter(s => !s.v || s.v === t.now); t.unsure = [...(t.unsure || []), ...(v.doubts || [])]; t.manualTests = [...(t.manualTests || []), ...(v.manualTests || [])]; (t.feedback ||= []).push(`老闆看過幾種做法，選了「${v.name}」：${v.note}。以這版為準，不用再做別的版本`); delete t.versions; };
+const settle1 = t => { const v = t.versions[t.now || 0]; t.chose = v.name; t.steps = t.steps.filter(s => !s.v || s.v === t.now); for (const x of t.versions) if (x !== v && x.loose?.length) t.unsure = [...(t.unsure || []), `做「${x.name}」時也動到沒進 Git 的檔案，沒有收回：${names(x.loose, 5)}`]; delete t.shared; t.unsure = [...(t.unsure || []), ...(v.doubts || [])]; t.manualTests = [...(t.manualTests || []), ...(v.manualTests || [])]; (t.feedback ||= []).push(`老闆看過幾種做法，選了「${v.name}」：${v.note}。以這版為準，不用再做別的版本`); delete t.versions; };
 const API = {
   async swap(b) { // 換另一版放進專案。老闆自己改過的合得起來就留著，合不起來就不換
     const t = need(task(b.id), '找不到任務'), can = () => { if (t.stage !== 'delivery' || t.clash || !t.versions?.[b.v]?.tree) throw new Error('現在不能換版'); if (t.busy) throw new Error('正在處理，請等幾秒再按一次'); if (!fs.existsSync(vault(t))) throw new Error('備份已經過期刪除'); }; can(); await wrapped(t, '換版'); can(); if (b.v === t.now) return;
     t.busy = true; changed(); try { const g = await git.state(t.copy); if (g.busy) throw new Error('專案正在合併或重整到一半，請先在 SourceTree 處理完'); if (g.branch !== t.branch) throw new Error(`這件是在 ${t.branch} 分支做的，請先切回去再換`);
-      const v = t.versions[b.v], r = await snap.undo(t.copy, vault(t), v.tree, t.versions[t.now].tree, t.end, t.mixed || []); if (r.clash.length) throw new Error(`沒有換，專案沒動到。你改過「${names(r.clash, 3)}」，跟另一版分不開。可以先收回你對它的修改再換，或就用現在這版`);
-      t.now = b.v; t.end = t.mark = r.end; tally(t, await changesOf(t)); writeState(); } finally { t.busy = false; } },
+      const v = t.versions[b.v], r = await shift(t, v.tree, t.versions[t.now].tree, t.end, [], e => ({ now: b.v, end: e, mark: e })); if (r.clash.length) throw new Error(`沒有換，專案沒動到。你改過「${names(r.clash, 3)}」，跟另一版分不開。可以先收回你對它的修改再換，或就用現在這版`);
+      tally(t, await changesOf(t)); writeState(); } finally { t.busy = false; } },
   pick(b) { const t = need(task(b.id), '找不到任務'); if (t.stage !== 'delivery' || t.busy || !t.versions) throw new Error('現在不能選'); if (b.v !== t.now) throw new Error('專案裡放的已經不是這一版，請再看一次'); settle1(t); say(`「${t.title}」就用「${t.chose}」這版。檢查沒問題就可以結案。`, t.id); },
   watching(b) { away = !b.on; },
   chat: b => { const ids = b.files ?? []; if (!Array.isArray(ids) || ids.some(x => typeof x !== 'string')) throw new Error('格式錯誤'); chat(text(b.text, 20000, ids.length ? '' : '請先輸入內容'), [...new Set(ids)]); },
@@ -509,7 +528,7 @@ const API = {
     const t = need(task(b.id), '找不到任務'); if (!t.paused || t.busy || TERMINAL.includes(t.stage)) throw new Error('這個任務現在不能重做'); await wrapped(t, '從頭做'); if (TERMINAL.includes(t.stage)) return; if (!t.paused || t.busy) throw new Error('這件已經在做了，要從頭做請先按「暫停」');
     t.busy = true; let r = { done: [], kept: [] }; try { if (tracked(t)) { await reconcile(t, true); r = await snap.restore(t.copy, vault(t), t.base, t.mark); if (r.stuck.length) { await mark(t); throw new Error(jammed(r.stuck, '還沒從頭做')); } } // 沒收乾淨就重新備份的話，員工的半成品會變成「開工前的樣子」
       for (const x of Object.values(t.talks || {})) x.bad = true;
-      Object.assign(t, { stage: 'queued', steps: [], versions: undefined, making: undefined, drop: undefined, chose: undefined, shown: undefined, draft: undefined, approved: undefined, feedback: (t.feedback || []).filter(f => !f.startsWith(AGREED)), redraft: undefined, replan: undefined, nudges: undefined, doubts: [], manualTests: [], plan: '', fixRounds: 0, rejects: 0, paused: false, note: '', base: undefined, mark: undefined, end: undefined, alive: undefined, placed: undefined }); delete t.clash; writeState(); } finally { t.busy = false; }
+      Object.assign(t, { stage: 'queued', steps: [], versions: undefined, shared: undefined, making: undefined, drop: undefined, chose: undefined, shown: undefined, draft: undefined, approved: undefined, feedback: (t.feedback || []).filter(f => !f.startsWith(AGREED)), redraft: undefined, replan: undefined, nudges: undefined, doubts: [], manualTests: [], plan: '', fixRounds: 0, rejects: 0, paused: false, note: '', base: undefined, mark: undefined, end: undefined, alive: undefined, placed: undefined }); delete t.clash; writeState(); } finally { t.busy = false; }
     const left = [...new Set([...(t.mixed || []), ...r.kept])]; say(`「${t.title}」從頭做。員工改過的 ${r.done.length} 個檔案已收回${left.length ? `；這幾個跟你的修改分不開，我沒動：${names(left, 8)}` : ''}。`, t.id); kick(t.projectId); },
   async undoStep(b) { // 只退回一個步驟；back 是把退回的放回來
     const t = need(task(b.id), '找不到任務'), s = need(t.steps?.[b.n], '找不到這個步驟'), back = !!b.back; if (t.versions) throw new Error('這件會做好幾版，先挑好一版，才能退其中一步'); await wrapped(t, back ? '放回來' : '退回那一步'); const last = t.stage === 'delivery'; if (t.busy) throw new Error('正在處理，請等幾秒再按一次');
@@ -517,10 +536,10 @@ const API = {
     t.busy = true; try {
       if (last) { const g = await git.state(t.copy); if (g.busy) throw new Error('專案正在合併或重整到一半，請先在 SourceTree 處理完'); if (g.branch !== t.branch) throw new Error(`這件是在 ${t.branch} 分支做的，請先切回去再退`); }
       else { const c = await reconcile(t); if (c) { askBoss(t, c); return; } if (t.stage === 'plan' && t.steps[b.n] !== s) return; }
-      const r = await snap.undo(t.copy, vault(t), back ? s.to : s.began, back ? s.began : s.to, last ? t.end : undefined, t.mixed || []);
+      const r = await shift(t, back ? s.to : s.began, back ? s.began : s.to, last ? t.end : t.mark, t.mixed || [], e => ({ mark: e, ...(last ? { end: e } : {}), step: [b.n, !back] }));
       if (r.clash.length) { const f = r.clash[0], also = []; for (const x of t.steps) if (x !== s && x.to && !!x.undone === back && t.steps.indexOf(x) > b.n && (await snap.list(t.copy, vault(t), x.began, x.to)).has(f)) also.push(x.title); throw new Error(`沒有${back ? '放回' : '退回'}，專案沒動到。「${f}」跟${also.length ? `後面的「${also.at(-1)}」改到同一段，請先${back ? '放回' : '退回'}那一步` : '之後的修改分不開，請在 SourceTree 自己處理這個檔案'}`); }
-      s.undone = back ? undefined : true; log(leadOf(t.projectId)?.id, `老闆${back ? '放回' : '退回'}了一步：${s.title}`);
-      if (last) { t.end = t.mark = r.end; tally(t, await changesOf(t)); } else await mark(t);
+      log(leadOf(t.projectId)?.id, `老闆${back ? '放回' : '退回'}了一步：${s.title}`);
+      if (last) tally(t, await changesOf(t));
       writeState(); } finally { t.busy = false; } },
   // 收尾時已經記好了就不要再記一次，免得把老闆剛改的算進去
   async cancel(b) { const t = need(task(b.id), '找不到任務'); if (TERMINAL.includes(t.stage)) return; if (t.busy) throw new Error('正在處理，請等幾秒再按一次'); const known = safe.has(t.id), going = turns.get(t.id); t.stage = 'cancelled'; t.paused = false; delete t.clash; t.note = ''; dropApprovals(t.id); claude.kill(r => r.taskId === t.id); t.doneAt = now(); endTalks(t); setTimeout(() => { wipe(path.join(COPIES, t.id)); wipe(path.join(COPIES, t.id + '-test')); }, 4000); if (t.direct && !t.reportOnly) { t.busy = true; await going; try { if (!known) await reconcile(t, true); else if (t.alive) await mark(t); await blur(t).catch(e => console.error('查分不清的檔案失敗', e.message)); t.end = t.mark || await snap.seal(t.copy, vault(t)); const c = await changesOf(t); const odd = t.mixed?.length ? `這幾個分不清是誰改的，請自己看過，還原也不會動：${names(t.mixed, 8)}。` : ''; if (amount(c)) { t.files = c.files; t.extra = c.extra; say(`「${t.title}」已取消。改到一半的 ${amount(c)} 個檔案還留在專案裡，不要的話到「任務」按「還原到開工前」。${odd}`, t.id); } else if (odd) say(`「${t.title}」已取消。${odd}`, t.id); } catch (e) { console.error('取消時存狀態失敗', e.message); t.end ||= t.mark; } finally { t.busy = false; changed(); } } kick(t.projectId); },
@@ -561,7 +580,7 @@ const server = http.createServer(async (req, res) => {
       if (u === '/api/upload' && req.method === 'POST') { let n; try { n = decodeURIComponent(req.headers['x-file-name'] || ''); } catch { throw new Error('格式錯誤'); } if (S.files.filter(f => !f.sent).length >= 40) throw new Error('太多還沒送出的檔案，請先送出或拿掉一些'); const f = receive(n, await readRaw(req, files.MAX)); changed(); return json(200, f); }
       if (u.startsWith('/api/image/')) { const f = fileOf(u.slice(11)); if (f?.kind !== 'image') return json(404, { error: '找不到圖片' }); res.writeHead(200, { 'content-type': f.type, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); return res.end(fs.readFileSync(original(f))); }
       const f = Object.hasOwn(API, u.slice(5)) && API[u.slice(5)]; if (!f || req.method !== 'POST') return json(404, { error: '沒有這個功能' });
-      try { await f(await readBody(req, 1e6)); } finally { changed(); } return json(200, { ok: true }); // 失敗也要通知，不然畫面會停在「處理中」
+      try { const b = await readBody(req, 1e6), t = task(b?.id); if (t?.swap) await mend(t).catch(e => { if (u !== '/api/cancel') throw e; }); await f(b); } finally { changed(); } return json(200, { ok: true }); // 失敗也要通知，不然畫面會停在「處理中」
     }
     const f = { '/': 'index.html', '/app.js': 'app.js', '/office.js': 'office.js', '/art.js': 'art.js', '/cast.js': 'cast.js', '/talk.js': 'talk.js', '/top.js': 'top.js', '/desk.js': 'desk.js', '/style.css': 'style.css', '/cubic11.woff2': 'fonts/Cubic_11.woff2' }[u]; if (!f) return json(404, { error: 'not found' });
     let b = fs.readFileSync(path.join(__dirname, 'public', f), f.endsWith('.woff2') ? null : 'utf8'); if (u === '/') b = b.replace('__TOKEN__', PAGE_TOKEN);
@@ -579,6 +598,7 @@ if (TRAY) {
 }
 const openPage = () => process.argv.includes('--open') && execFile('cmd', ['/c', 'start', '', `http://localhost:${PORT}`], { windowsHide: true }, () => {});
 server.on('error', e => { if (e.code === 'EADDRINUSE') { console.log(TRAY ? '連接埠被占用，沒有開門。' : '辦公室已經開著了，直接開啟畫面。'); openPage(); if (TRAY) process.exit(3); setTimeout(() => process.exit(0), 1000); } else throw e; });
+for (const t of S.tasks) if (t.swap) mend(t).catch(e => console.error('換到一半的沒寫完', e.message)); // 沒寫完的，老闆下次按這件任務的按鈕時會再試
 server.listen(PORT, '127.0.0.1', () => { console.log(`夜行事務所已開門：http://localhost:${PORT}\n關掉網頁，員工會繼續工作；${TRAY ? '從工作列圖示按「結束」' : '關掉這個視窗'}，員工才會停下來。`); if (TRAY) process.stdout.write('ready\n'); openPage(); clean(); });
 async function wrapUp() { // 上次取消到一半就關掉的，把該說的補說完
   for (const t of S.tasks) if (t.unsaid) { delete t.unsaid; if (t.noBackup || !fs.existsSync(vault(t))) continue; try { const c = await changesOf(t); if (!amount(c)) continue; t.files = c.files; t.extra = c.extra; say(`「${t.title}」取消到一半就關門了，還有 ${amount(c)} 個改到一半的檔案。不要的話到「任務」按「還原到開工前」。`, t.id); } catch (e) { console.error('補記取消的任務失敗', e.message); } }
