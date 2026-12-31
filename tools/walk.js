@@ -24,7 +24,7 @@ function fake() { // 被當成 Claude 執行的時候：問一題、排兩步、
 }
 
 async function walk() {
-  const os = require('os'), { spawn, execFileSync } = require('child_process'), [, , out, PORT = 4925, part2, seed = Date.now() % 1e5] = process.argv, LATER = part2 > 1; if (!out) { console.log('用法：node tools/walk.js 輸出資料夾 [port] [1 到 4] [種子]'); process.exit(1); } fs.mkdirSync(out, { recursive: true });
+  const os = require('os'), { spawn, execFileSync } = require('child_process'), [, , out, PORT = 4926, part2, seed = Date.now() % 1e5] = process.argv, LATER = part2 > 1; if (!out) { console.log('用法：node tools/walk.js 輸出資料夾 [port] [1 到 4] [種子]'); process.exit(1); } fs.mkdirSync(out, { recursive: true });
   const wait = ms => new Promise(r => setTimeout(r, ms)), top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-walk-')), data = path.join(top, 'data'), bin = path.join(top, '.local', 'bin'), CDP = +PORT + 4500, L = [], bad = [];
   const EDGE = ['C:/Program Files (x86)', 'C:/Program Files'].map(d => d + '/Microsoft/Edge/Application/msedge.exe').find(f => fs.existsSync(f)); let srv, edge, n = 0;
   try {
