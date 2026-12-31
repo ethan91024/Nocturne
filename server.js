@@ -561,7 +561,7 @@ const server = http.createServer(async (req, res) => {
       if (u === '/api/upload' && req.method === 'POST') { let n; try { n = decodeURIComponent(req.headers['x-file-name'] || ''); } catch { throw new Error('格式錯誤'); } if (S.files.filter(f => !f.sent).length >= 40) throw new Error('太多還沒送出的檔案，請先送出或拿掉一些'); const f = receive(n, await readRaw(req, files.MAX)); changed(); return json(200, f); }
       if (u.startsWith('/api/image/')) { const f = fileOf(u.slice(11)); if (f?.kind !== 'image') return json(404, { error: '找不到圖片' }); res.writeHead(200, { 'content-type': f.type, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); return res.end(fs.readFileSync(original(f))); }
       const f = Object.hasOwn(API, u.slice(5)) && API[u.slice(5)]; if (!f || req.method !== 'POST') return json(404, { error: '沒有這個功能' });
-      await f(await readBody(req, 1e6)); changed(); return json(200, { ok: true });
+      try { await f(await readBody(req, 1e6)); } finally { changed(); } return json(200, { ok: true }); // 失敗也要通知，不然畫面會停在「處理中」
     }
     const f = { '/': 'index.html', '/app.js': 'app.js', '/office.js': 'office.js', '/art.js': 'art.js', '/cast.js': 'cast.js', '/talk.js': 'talk.js', '/top.js': 'top.js', '/desk.js': 'desk.js', '/style.css': 'style.css', '/cubic11.woff2': 'fonts/Cubic_11.woff2' }[u]; if (!f) return json(404, { error: 'not found' });
     let b = fs.readFileSync(path.join(__dirname, 'public', f), f.endsWith('.woff2') ? null : 'utf8'); if (u === '/') b = b.replace('__TOKEN__', PAGE_TOKEN);
