@@ -44,7 +44,8 @@ function store() { // 存不進去就一直補存，不能等到老闆下一次�
 const recent = (l, n, open) => l.filter((x, i) => i >= l.length - n || open(x)), unanswered = c => c.asks && !c.answered || c.from === 'boss' && !c.seen; // 太多就只留新的，但還沒結束的一定要留
 const agentView = a => { const l = live.get(a.id); return { ...a, can: a.role === 'manager' ? '只負責溝通和審核' : a.role === 'lead' ? '只能看，負責規劃和檢查' : !a.projectId ? '平常休息，派工時依職位決定' : CAN[JOBS[a.job]?.mode || 'write'], status: l?.waiting ? 'waiting' : l?.n ? (l.kind || 'working') : 'idle', doing: l?.n ? l.doing : '', log: logs.get(a.id) || [] }; };
 // 畫面用不到的不送：每動一下就會整份送一次
-const slimView = ({ feedback, blocked, answers, hidden, theirs, since, hot, halt, force, talks, brief, plan, doubts, listed, shown, allowed, ...t }) => ({ ...t, draft: t.stage === 'planReview' ? t.draft : undefined, files: t.files?.length > 100 ? { length: t.files.length } : t.files, steps: t.steps?.map(({ instructions, summary, half, ...s }) => s) });
+const lined = new Map(); // 老闆按了，但要等員工收尾才輪到的事。只放記憶體，關掉程式就不算數
+const slimView = ({ feedback, blocked, answers, hidden, theirs, since, hot, halt, force, talks, brief, plan, doubts, listed, shown, allowed, ...t }) => ({ ...t, soon: lined.get(t.id), draft: t.stage === 'planReview' ? t.draft : undefined, files: t.files?.length > 100 ? { length: t.files.length } : t.files, steps: t.steps?.map(({ instructions, summary, half, ...s }) => s) });
 const view = () => ({ projects: S.projects, author: S.author, agents: S.agents.map(agentView), trouble, tasks: recent(S.tasks, 60, t => !TERMINAL.includes(t.stage)).map(slimView), chat: recent(S.chat, 100, unanswered), files: S.files.filter(f => f.sent).map(({ id, name, size, kind, gone }) => ({ id, name, size, kind, gone })), tokens: S.tokens, settings: S.settings, lines: S.lines, partyAt: S.partyAt, approvals: [...approvals.values()].map(({ res, ...a }) => a), managerBusy: !!live.get('manager')?.n });
 const say = (text, taskId) => { S.chat.push({ from: 'manager', text, at: now(), taskId }); S.chat = recent(S.chat, 300, unanswered); changed(); };
 const log = (aid, text, raw) => { const l = logs.get(aid) || []; l.push({ at: now(), text: String(text).slice(0, 300), ...(raw ? { raw } : {}) }); logs.set(aid, l.slice(-60)); changed(); };
@@ -347,7 +348,7 @@ const LINE = '其他專案正在忙，輪到就開始'; // 排隊時顯示的話
 const needsSeat = t => ['plan', 'leadReview', 'managerReview'].includes(t.stage) || t.stage === 'work' && !t.replan && t.steps.some(s => !s.done);
 const stopped = t => t.paused || TERMINAL.includes(t.stage);
 async function drive(pid) { // 每個專案一次只做一個任務，不同專案可以同時進行
-  if (driving.has(pid)) return; driving.add(pid); if (S.tasks.some(t => t.alive)) store(); beat(); // 時間會被蓋掉，先把上次的存好
+  if (closing || driving.has(pid)) return; driving.add(pid); if (S.tasks.some(t => t.alive)) store(); beat(); // 時間會被蓋掉，先把上次的存好
   let checked; try { for (;;) {
     const p = proj(pid), t = S.tasks.find(x => x.projectId === pid && !TERMINAL.includes(x.stage)); if (!p || !t || t.paused || t.busy || WAIT.includes(t.stage)) break;
     let done, seat, at, wrote = false; turns.set(t.id, new Promise(r => done = r));
@@ -449,7 +450,7 @@ const LABEL = { queued: '排隊中', plan: '小組長規劃中', question: '等�
 const need = (v, m) => { if (!v) throw new Error(m); return v; };
 const text = (v, max, m) => { if (v != null && typeof v !== 'string') throw new Error('格式錯誤'); const s = String(v ?? '').trim(); if (m && !s) throw new Error(m); if (s.length > max) throw new Error(`內容太長，請控制在 ${max} 字內`); return s; };
 // 剛按暫停時員工還在收尾，系統自己等，不要叫老闆再按一次。只看這件任務：同專案前面那件在做，跟排隊的這件無關。等的時候狀態變了（另一次「繼續」先放行）就不等了，不然會蓋掉老闆後來按的「暫停」
-const wrapped = async t => { const was = !!t.paused, mine = () => !!t.paused === was && driving.has(t.projectId) && S.tasks.find(x => x.projectId === t.projectId && !TERMINAL.includes(x.stage)) === t; for (let i = 0; i < 200 && mine(); i++) await new Promise(r => setTimeout(r, 100)); if (mine()) throw new Error('員工還在收尾，請等一下再按一次'); };
+const wrapped = async (t, what) => { const was = !!t.paused, mine = () => !!t.paused === was && driving.has(t.projectId) && S.tasks.find(x => x.projectId === t.projectId && !TERMINAL.includes(x.stage)) === t; if (mine()) { lined.set(t.id, what); changed(); try { for (let i = 0; i < 200 && mine() && !closing; i++) await new Promise(r => setTimeout(r, 100)); } finally { lined.delete(t.id); changed(); } } if (closing) throw new Error('程式正在關閉，下次開門再按一次'); if (mine()) throw new Error('員工還在收尾，請等一下再按一次'); };
 const making = new Set(); // 正在建立的新專案。等它做完才查重複就太晚了，空白提交已經多做一次
 const API = {
   watching(b) { away = !b.on; },
@@ -477,15 +478,15 @@ const API = {
   planOk(b) { const t = need(task(b.id), '找不到任務'); if (t.stage !== 'planReview') throw new Error('這份計畫已經處理過了'); t.approved = true; if (t.draft.assumptions.length) (t.feedback ||= []).push(AGREED + t.draft.assumptions.join('；')); t.stage = 'ready'; kick(t.projectId); },
   planChange(b) { const t = need(task(b.id), '找不到任務'); if (t.stage !== 'planReview') throw new Error('這份計畫已經處理過了'); (t.feedback ||= []).push('老闆看過計畫後要求調整：' + text(b.text, 10000, '請寫下要調整什麼')); t.stage = 'plan'; kick(t.projectId); },
   pause(b) { const t = need(task(b.id), '找不到任務'); if (stopped(t) || WAIT.includes(t.stage)) return; t.paused = true; if (t.hot) t.halt = now(); t.note = '你按了暫停'; dropApprovals(t.id); claude.kill(r => r.taskId === t.id); },
-  async resume(b) { const t = need(task(b.id), '找不到任務'); if (t.paused) await wrapped(t); if (!t.paused || t.busy) return; if (t.clash) { if (!b.keep) throw new Error('請先到「待你決定」選怎麼接'); t.force = t.clash.sig; delete t.clash; } t.paused = false; t.note = ''; kick(t.projectId); }, // 前面還有任務時不會馬上輪到，說明要現在就清，不然會一直寫「你按了暫停」
+  async resume(b) { const t = need(task(b.id), '找不到任務'); if (t.paused) await wrapped(t, '接著做'); if (!t.paused || t.busy) return; if (t.clash) { if (!b.keep) throw new Error('請先到「待你決定」選怎麼接'); t.force = t.clash.sig; delete t.clash; } t.paused = false; t.note = ''; kick(t.projectId); }, // 前面還有任務時不會馬上輪到，說明要現在就清，不然會一直寫「你按了暫停」
   async redo(b) { // 把員工改的收回去，從頭做；老闆自己改的留著
-    const t = need(task(b.id), '找不到任務'); if (!t.paused || t.busy || TERMINAL.includes(t.stage)) throw new Error('這個任務現在不能重做'); await wrapped(t); if (!t.paused || t.busy || TERMINAL.includes(t.stage)) throw new Error('這件已經在做了，要從頭做請先按「暫停」');
+    const t = need(task(b.id), '找不到任務'); if (!t.paused || t.busy || TERMINAL.includes(t.stage)) throw new Error('這個任務現在不能重做'); await wrapped(t, '從頭做'); if (TERMINAL.includes(t.stage)) return; if (!t.paused || t.busy) throw new Error('這件已經在做了，要從頭做請先按「暫停」');
     t.busy = true; let r = { done: [], kept: [] }; try { if (tracked(t)) { await reconcile(t, true); r = await snap.restore(t.copy, vault(t), t.base, t.mark); if (r.stuck.length) { await mark(t); throw new Error(jammed(r.stuck, '還沒從頭做')); } } // 沒收乾淨就重新備份的話，員工的半成品會變成「開工前的樣子」
       for (const x of Object.values(t.talks || {})) x.bad = true;
       Object.assign(t, { stage: 'queued', steps: [], shown: undefined, draft: undefined, approved: undefined, feedback: (t.feedback || []).filter(f => !f.startsWith(AGREED)), redraft: undefined, replan: undefined, nudges: undefined, doubts: [], manualTests: [], plan: '', fixRounds: 0, rejects: 0, paused: false, note: '', base: undefined, mark: undefined, end: undefined, alive: undefined, placed: undefined }); delete t.clash; writeState(); } finally { t.busy = false; }
     const left = [...new Set([...(t.mixed || []), ...r.kept])]; say(`「${t.title}」從頭做。員工改過的 ${r.done.length} 個檔案已收回${left.length ? `；這幾個跟你的修改分不開，我沒動：${names(left, 8)}` : ''}。`, t.id); kick(t.projectId); },
   async undoStep(b) { // 只退回一個步驟；back 是把退回的放回來
-    const t = need(task(b.id), '找不到任務'), s = need(t.steps?.[b.n], '找不到這個步驟'), back = !!b.back; await wrapped(t); const last = t.stage === 'delivery'; if (t.busy) throw new Error('正在處理，請等幾秒再按一次');
+    const t = need(task(b.id), '找不到任務'), s = need(t.steps?.[b.n], '找不到這個步驟'), back = !!b.back; await wrapped(t, back ? '放回來' : '退回那一步'); const last = t.stage === 'delivery'; if (t.busy) throw new Error('正在處理，請等幾秒再按一次');
     if (!s.to || s.to !== b.to || !!s.undone !== back || t.clash || !last && !(t.paused && !WAIT.includes(t.stage) && !TERMINAL.includes(t.stage))) throw new Error('這一步現在不能退回'); if (!fs.existsSync(vault(t))) throw new Error('備份已經過期刪除');
     t.busy = true; try {
       if (last) { const g = await git.state(t.copy); if (g.busy) throw new Error('專案正在合併或重整到一半，請先在 SourceTree 處理完'); if (g.branch !== t.branch) throw new Error(`這件是在 ${t.branch} 分支做的，請先切回去再退`); }

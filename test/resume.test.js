@@ -4,7 +4,7 @@ const snap = require('../lib/snap'), { failure, sweep, MARK } = require('../lib/
 const CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe';
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const wait = ms => new Promise(r => setTimeout(r, ms));
-const till = async (f, why) => { for (let i = 0; i < 900; i++) { if (f()) return; await wait(50); } throw new Error('等不到：' + why); }; // 等不到一定要報錯。默默往下走的話，要測的情況根本沒發生，測試還是會過
+const till = async (f, why) => { for (let i = 0; i < 2400; i++) { if (f()) return; await wait(50); } throw new Error('等不到：' + why); }; // 等不到一定要報錯。默默往下走的話，要測的情況根本沒發生，測試還是會過
 
 function repo(src) {
   fs.mkdirSync(src, { recursive: true }); const g = (...a) => execFileSync('git', a, { cwd: src, stdio: 'pipe' }).toString().trim(), put = (f, s) => { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), s); }, get = f => { try { return fs.readFileSync(path.join(src, f), 'utf8'); } catch { return null; } };
@@ -95,7 +95,7 @@ async function office(t, PORT, env) {
   const see = async id => (await call('/api/events')).tasks.find(x => x.id === id), until = async (id, f) => { for (let i = 0; i < 900; i++) { const x = await see(id); /* 電腦忙時開工會很慢，等久一點 */ if (f(x)) return x; await wait(80); } throw new Error('等太久：' + JSON.stringify(await see(id))); }, act = (n, b) => call('/api/' + n, b, T); // 不要自動重試，老闆按一次就要成功
   return { data, top, how, prompts, open, crash, see, until, act, call, g, put, get, pid: async () => { let n; await till(() => { try { return n = +fs.readFileSync(path.join(top, 'pid.txt'), 'utf8'); } catch {} }, '員工開始寫檔'); return n; } };
 }
-describe('整個流程', { concurrency: true, skip: !fs.existsSync(CSC) }, () => {
+describe('整個流程', { concurrency: 6, /* 全部一起跑會塞滿電腦，每一項都等不到 */ skip: !fs.existsSync(CSC) }, () => {
 test('額度用完接著做；退回前老闆改了同一個檔案', async t => {
   const { how, prompts, open, until, act, g, put, get } = await office(t, 4893); let x; how('limit'); await open();
   // 1. 額度用完：停下來等老闆，半成品留著；中途改別的檔案，續做不用問
@@ -162,7 +162,7 @@ test('剛按暫停還沒記好就關機，要用按下的時間分辨；只改�
   await crash(); const f = path.join(data, 'state.json'), s = JSON.parse(fs.readFileSync(f, 'utf8')), w = s.tasks.find(x => x.id === 'aaaaaaa1'), at = Date.now() - 60000; Object.assign(w, { stage: 'work', paused: true, hot: true, halt: at, end: undefined, alive: undefined, restored: undefined }); fs.writeFileSync(f, JSON.stringify(s)); fs.writeFileSync(path.join(data, 'alive.txt'), String(Date.now())); await open(); x = await see('aaaaaaa1'); assert.equal(x.alive, at); assert.equal(x.halt, undefined, '不送到畫面');
 });
 test('員工開工後還在讀、還沒動手時，老闆改的算老闆的；改到同一個檔案要先問', async t => {
-  const { top, how, open, until, act, put, get, prompts } = await office(t, 4915), id = 'aaaaaaa1', at = path.join(top, 'at-read'), go = path.join(top, 'go-read'), read = async () => { for (let i = 0; i < 600 && !fs.existsSync(at); i++) await wait(50); fs.rmSync(at); }; let x; how('read'); await open(); await act('settings', { planAsk: 'never' }); await act('resume', { id });
+  const { top, how, open, until, act, put, get, prompts } = await office(t, 4915), id = 'aaaaaaa1', at = path.join(top, 'at-read'), go = path.join(top, 'go-read'), read = async () => { await till(() => fs.existsSync(at), at); fs.rmSync(at); }; let x; how('read'); await open(); await act('settings', { planAsk: 'never' }); await act('resume', { id });
   await read(); put('b.txt', '讀的時候寫的\n'); put('docs/w.md', '讀的時候寫的'); await wait(900); fs.writeFileSync(go, ''); x = await until(id, x => x.stage === 'delivery' || x.paused); assert.equal(x.stage, 'delivery', x.note); assert.deepEqual([x.files.map(f => f.f).sort(), x.extra], [['a.txt', 'new.txt'], []]); assert.deepEqual(x.steps[0].loose, [], '這一步沒動過的不能列進提醒');
   fs.rmSync(go); fs.rmSync(at, { force: true }); await act('reject', { id, text: '再改' }); await read(); put('new.txt', '老闆改了\n'); fs.writeFileSync(go, ''); x = await until(id, x => x.clash || x.stage === 'delivery'); assert.deepEqual(x.clash?.files, ['new.txt']); assert.equal(get('new.txt'), '老闆改了\n', '還沒問就不能動手');
   await act('resume', { id, keep: true }); await until(id, x => x.stage === 'delivery'); await act('restore', { id }); assert.deepEqual([get('b.txt'), get('docs/w.md')], ['讀的時候寫的\n', '讀的時候寫的']);
@@ -206,6 +206,10 @@ test('前面的任務在做時，排隊的任務暫停後可以馬上繼續；�
   await act('resume', b); await act('pause', b); assert.equal(await act('resume', b), '{"ok":true}', '前面那件在做，跟這件無關'); let x = await see(b.id); assert.deepEqual([x.paused, x.stage, x.note], [false, 'queued', '']);
   how('ok'); await act('pause', a); assert.equal(await act('resume', a), '{"ok":true}', '不能叫老闆再按一次'); await until(a.id, x => x.stage === 'delivery' || x.paused); assert.equal((await see(a.id)).stage, 'delivery');
   how('hang'); fs.rmSync(path.join(top, 'pid.txt'), { force: true }); await act('reject', { id: a.id, text: '再改' }); await pid(); await wait(1500); await act('pause', a); const twice = [0, 20, 40, 60, 80].map(ms => wait(ms).then(() => act('resume', a))); await until(a.id, x => !x.paused); await wait(300); await act('pause', a); await Promise.all(twice); await wait(1500); assert.equal((await see(a.id)).paused, true, '連按兩次繼續，不能蓋掉後來按的暫停');
+  // 剛按暫停就按「退回」「從頭做」：一樣自己等，等的時候畫面要說在等什麼，等完真的有做
+  const soon = w => until(a.id, x => x.soon === w), again = async () => { fs.rmSync(path.join(top, 'pid.txt'), { force: true }); await act('resume', a); await pid(); await wait(1500); await act('pause', a); }; await again(); x = await see(a.id); const n = x.steps.findIndex(s => s.to && s.n > 0); assert.ok(n >= 0, JSON.stringify(x.steps));
+  let r1 = act('undoStep', { ...a, n, to: x.steps[n].to }); await soon('退回那一步'); assert.equal(await r1, '{"ok":true}'); x = await see(a.id); assert.deepEqual([!!x.steps[n].undone, x.soon], [true, undefined]);
+  await again(); how('ok'); r1 = act('redo', a); await soon('從頭做'); assert.equal(await r1, '{"ok":true}'); x = await until(a.id, x => x.stage === 'delivery' || x.paused); assert.deepEqual([x.stage, x.steps.length], ['delivery', 1], '從頭規劃，舊的步驟不留');
   const two = path.join(top, 'two'); g('clone', '-q', '.', two); const r = await Promise.all([1, 2].map(() => act('addProject', { path: two }))); // 連點兩下「加入」
   assert.equal(r.filter(x => x === '{"ok":true}').length, 1, r.join()); assert.equal((await call('/api/events')).projects.filter(p => p.path.endsWith('two')).length, 1);
 });
