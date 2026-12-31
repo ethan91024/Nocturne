@@ -1,5 +1,5 @@
 // 平常測不到的意外：存檔失敗、做到一半被關掉、資料夾不見、電腦睡眠、事情多到超過上限
-const { test, describe } = require('node:test'), CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
+const { test, describe } = require('node:test'), CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
 const snap = require('../lib/snap'), wait = ms => new Promise(r => setTimeout(r, ms));
 const LEAD = { id: 'l1', name: 'Quill', species: 'owl', role: 'lead', title: '小組長', projectId: 'p1' }, IRIS = { id: 'manager', name: 'Iris', species: 'eyeball', role: 'manager', title: '大主管', projectId: null };
 async function office(t, PORT, make, code = 'System.Threading.Thread.Sleep(20000);') { // 這裡的 claude 是一支只會等待的程式，不會連到真的 Claude

@@ -1,4 +1,4 @@
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
 const { decide, testLine } = require('../lib/guard'), { review, prepare, NOJAVAC } = require('../lib/runner'), JAVAC = !require('child_process').spawnSync('javac', ['-version'], { windowsHide: true }).error;
 const sh = (command, testCommands = ['run-tests.ps1'], mode = 'write') => decide('Bash', { command }, { root: os.tmpdir(), mode, hidden: [], testCommands }), L = testLine('run-tests.ps1');
 test('只放行老闆填的那支 ps1，寫法固定', () => {

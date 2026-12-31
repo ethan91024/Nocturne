@@ -1,5 +1,5 @@
 // 用假的 Claude 從零開始做一個專案：建立 → 計畫一定先給老闆看 → 每次下載套件、更新資料庫都問 → 員工仍不能提交。
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
 const CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', PORT = 4909, top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-zero-')), data = path.join(top, 'data'), src = path.join(top, 'src'), bin = path.join(top, '.local', 'bin');
 const FAKE = String.raw`const { spawn } = require('child_process'), fs = require('fs'), path = require('path'), a = process.argv.slice(2), v = k => a[a.indexOf(k) + 1], schema = JSON.parse(v('--json-schema')), set = JSON.parse(fs.readFileSync(v('--settings'), 'utf8'));
 const make = s => s.enum ? s.enum[0] : s.type === 'string' ? '測試' : s.type === 'boolean' ? true : s.type === 'integer' ? 1 : s.type === 'array' ? [] : Object.fromEntries(Object.entries(s.properties).map(([k, x]) => [k, make(x)]));

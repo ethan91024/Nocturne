@@ -1,4 +1,4 @@
-const test = require('node:test'), assert = require('node:assert'), make = require('../lib/crew');
+const test = require('node:test'), assert = require('node:assert/strict'), make = require('../lib/crew');
 const setup = agents => { const S = { agents: agents || [{ id: 'manager', name: 'Iris', role: 'manager', projectId: null }], tasks: [] }, working = new Set(); return { S, working, c: make({ state: () => S, names: ['Myers', 'Juno', 'Zed', 'Kim', 'Lee', 'Ann', 'Bob', 'Cy', 'Di'], species: ['cat', 'dog', 'owl'], terminal: ['done', 'cancelled'], busy: i => working.has(i), log() {}, forget() {} }) }; };
 const regs = S => S.agents.filter(a => a.regular), idle = S => regs(S).filter(a => !a.projectId);
 test('六位固定員工只報到一次，名字不重複', () => { const { S, c } = setup([{ id: 'm', name: 'Iris', role: 'manager', projectId: null }, { id: 'x', name: 'Myers', role: 'member', projectId: 'p' }]); c.ensure(); c.ensure(); assert.equal(regs(S).length, 6); assert.equal(new Set(S.agents.map(a => a.name)).size, 8); });

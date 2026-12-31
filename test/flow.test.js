@@ -1,5 +1,5 @@
 // 用假的 Claude 走完一件任務：被自動判斷擋下 → 換說明再送 → 老闆沒空先做別的 → 批准後放行；直接改專案、結案、還原。
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
 const CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', PORT = 4896, top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-flow-')), data = path.join(top, 'data'), src = path.join(top, 'src'), bin = path.join(top, '.local', 'bin');
 const FAKE = String.raw`const { spawn } = require('child_process'), fs = require('fs'), path = require('path'), a = process.argv.slice(2), v = k => a[a.indexOf(k) + 1], schema = JSON.parse(v('--json-schema')), set = JSON.parse(fs.readFileSync(v('--settings'), 'utf8'));
 const make = s => s.enum ? s.enum[0] : s.type === 'string' ? '測試' : s.type === 'boolean' ? true : s.type === 'integer' ? 1 : s.type === 'array' ? [] : Object.fromEntries(Object.entries(s.properties).map(([k, x]) => [k, make(x)]));

@@ -1,4 +1,4 @@
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
 const { decide, hasSecret } = require('../lib/guard');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'office-guard-')); fs.mkdirSync(path.join(root, 'src')); fs.writeFileSync(path.join(root, 'src/big.js'), 'x\n'.repeat(100));
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'office-out-')); fs.symlinkSync(out, path.join(root, 'link'), 'junction');

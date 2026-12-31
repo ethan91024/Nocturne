@@ -150,7 +150,7 @@ async function guardAsk(run, tool, input, res, denied, act = Symbol()) { // act�
   // 真的要動手了：第一次先比對，之前的變動都是老闆的
   const begin = async () => { if (!t || !tracked(t) || !(r.edit || tool === 'Bash')) return true; if (!await start(t, run, act)) return false; if (tool === 'Bash') try { snap.shell(vault(t)); } catch {} return true; }, off = () => reply('deny', '任務已停止');
   if (r.edit && !await begin()) return off();
-  if (r.edit && t) try { snap.touch(t.copy, vault(t), r.edit); stir = true; } catch (e) { return reply('deny', '沒辦法先備份這個檔案，所以不能改：' + e.message); }
+  if (r.edit && t) try { snap.touch(t.copy, vault(t), r.edit, t.base, t.mark); stir = true; } catch (e) { return reply('deny', '沒辦法先備份這個檔案，所以不能改：' + e.message); }
   const far = () => { const x = farDb(t.copy, input.command); return x && `不能更新資料庫：沒辦法確定它在這台電腦上（${x}）。請改寫成手動測試步驟交給老闆`; };
   const go = async () => { if (r.db) { const no = far(); if (no) return reply('deny', no); } if (!r.edit && !await begin()) return off(); // 等老闆的時候設定可能被改掉，執行前再看一次
      // 測試腳本在另外複製出來的地方跑：編譯和測試產物不會弄到老闆正在用的專案

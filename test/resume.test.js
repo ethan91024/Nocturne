@@ -1,5 +1,5 @@
 // 做到一半停下來再接著做：額度用完、突然關掉、老闆中途改檔或切分支。用假的 Claude，不花額度。
-const test = require('node:test'), { describe } = test, assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
+const test = require('node:test'), { describe } = test, assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
 const snap = require('../lib/snap'), { failure, sweep, MARK } = require('../lib/claude');
 const CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe';
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };

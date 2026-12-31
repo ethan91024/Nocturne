@@ -1,5 +1,5 @@
 // 五類動作總表：每個動作對員工來說是「直接做、交給 auto mode 判斷、還是一律擋掉」
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
 const { decide } = require('../lib/guard');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'office-act-')); fs.mkdirSync(path.join(root, 'src')); fs.writeFileSync(path.join(root, 'src/menu.js'), 'x\n'.repeat(100));
 test.after(() => fs.rmSync(root, { recursive: true }));

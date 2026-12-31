@@ -1,5 +1,5 @@
 // 附檔過期清理：開門時就會清一次。不會呼叫 Claude。
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn } = require('child_process');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn } = require('child_process');
 test('附檔 30 天後刪除，任務還在用的留著，沒送出的留一天', async () => {
   const PORT = 4895, top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-tidy-')), D = path.join(top, 'files'), ago = d => Date.now() - d * 864e5;
   const f = (id, days, sent) => { fs.mkdirSync(path.join(D, id), { recursive: true }); fs.writeFileSync(path.join(D, id, 'a.txt'), 'x'); return { id, name: 'a.txt', size: 1, kind: 'text', at: ago(days), sent }; };

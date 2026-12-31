@@ -1,5 +1,5 @@
 // 開一個暫時的辦公室來測：來源檢查、輸入檢查、取消時機。不會呼叫 Claude。
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), { spawn, execFileSync } = require('child_process');
 const PORT = 4897, top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-srv-')), data = path.join(top, 'data'), src = path.join(top, 'src');
 const g = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: src, stdio: 'pipe' });
 const call = (p, { m = 'GET', h = {}, b } = {}) => new Promise((ok, no) => { const r = http.request({ host: '127.0.0.1', port: PORT, path: p, method: m, headers: { host: 'localhost:' + PORT, ...h } }, x => { let s = ''; x.on('data', d => { s += d; if (p === '/api/events') { ok({ c: x.statusCode, s }); r.destroy(); } }).on('end', () => ok({ c: x.statusCode, s })); }); r.on('error', no); r.end(b); });

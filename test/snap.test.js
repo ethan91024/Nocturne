@@ -1,4 +1,4 @@
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process'), snap = require('../lib/snap'), git = require('../lib/git');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process'), snap = require('../lib/snap'), git = require('../lib/git');
 function setup(t) { const top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-snap-')), src = path.join(top, '專案 a'), dir = path.join(top, 'b'); fs.mkdirSync(src); t.after(() => fs.rmSync(top, { recursive: true, force: true, maxRetries: 5 }));
   const g = (...a) => execFileSync('git', a, { cwd: src, stdio: 'pipe' }).toString(), put = (f, s) => { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), s); }, get = f => { try { return fs.readFileSync(path.join(src, f), 'utf8'); } catch { return null; } };
   g('init', '-qb', 'main'); g('config', 'user.name', 't'); g('config', 'user.email', 't@t'); g('config', 'core.autocrlf', 'true'); put('a.txt', 'one\r\n'); put('中文.txt', 'x\r\n'); put('del.txt', 'd\r\n'); put('.gitignore', 'docs/\nbuild/\n'); g('add', '-A'); g('commit', '-qm', 'i'); return { src, dir, g, put, get }; }
@@ -23,8 +23,8 @@ test('只抽掉一步：後面的修改留著；同一段分不開就整個不�
 });
 test('老闆中途改了圖片也接得下去；做到一半那一步不會算進老闆的修改', async t => {
   const { src, dir, put, get } = setup(t); put('p.png', Buffer.from([0, 1])); const { base } = await snap.begin(src, dir), s0 = await snap.seal(src, dir); put('p.png', Buffer.from([0, 2])); put('add.txt', '員工'); const mark = await snap.seal(src, dir); put('p.png', Buffer.from([0, 3])); put('中文.txt', '老闆');
-  const r = await snap.adopt(src, dir, base, mark, await snap.compare(src, dir, base, mark), s0); assert.deepEqual(r.mixed, ['p.png']); const to = await snap.seal(src, dir); assert.deepEqual([...(await snap.list(src, dir, r.began, to)).keys()], ['add.txt']);
-  await snap.undo(src, dir, r.began, to); assert.equal(get('中文.txt'), '老闆'); assert.equal(get('add.txt'), null); assert.equal(fs.readFileSync(path.join(src, 'p.png'))[1], 3);
+  const r = await snap.adopt(src, dir, base, mark, await snap.compare(src, dir, base, mark), [s0]); assert.deepEqual(r.mixed, ['p.png']); const to = await snap.seal(src, dir); assert.deepEqual([...(await snap.list(src, dir, r.also[0], to)).keys()], ['add.txt']);
+  await snap.undo(src, dir, r.also[0], to); assert.equal(get('中文.txt'), '老闆'); assert.equal(get('add.txt'), null); assert.equal(fs.readFileSync(path.join(src, 'p.png'))[1], 3);
 });
 test('測試用的複製品是當下的樣子，而且在專案外', async t => { const { src, dir, put } = setup(t); await snap.begin(src, dir); put('a.txt', 'now\r\n'); put('t/n.txt', '1'); const to = path.join(dir, '..', 'm'); await snap.mirror(src, dir, to); assert.equal(fs.readFileSync(path.join(to, 'a.txt'), 'utf8'), 'now\r\n'); assert.ok(fs.existsSync(path.join(to, 't/n.txt'))); assert.ok(!fs.existsSync(path.join(to, '.git'))); });
 test('沒進 Git 的檔案：老闆後來改的不蓋掉，員工新增的會清掉', async t => {
@@ -51,4 +51,9 @@ test('員工停手之後才改的不算員工的；員工也可能改過的，�
   const c = await snap.compare(src, dir, base, mark), ad = await snap.adopt(src, dir, base, mark, c); base = ad.base; mark = c.cur; await wait(30); mark = await snap.seal(src, dir, mark, Date.now()); // 動手前先比對
   snap.shell(dir); fs.rmSync(path.join(src, 'lf2.txt')); put('gen.txt', '指令產生\n'); await wait(30); since = Date.now(); await wait(30); put('gen.txt', '指令產生\n老闆\n'); mark = await snap.seal(src, dir, mark, since); assert.ok(snap.held(dir).includes('gen.txt'));
   const r = await snap.restore(src, dir, base, mark); assert.equal(get('del.txt'), null, '老闆刪的不能救回來'); assert.equal(get('lf2.txt'), '會被指令刪掉\n', '指令刪的要救回來'); assert.deepEqual([get('a.txt'), get('b.txt'), get('docs/a.md'), get('e.txt'), get('gen.txt')], ['one\r\n', '老闆\n', '老闆', '員工\n老闆\n', '指令產生\n老闆\n']); assert.deepEqual(r.stuck, []);
+});
+test('員工用指令新增、之後又編輯或刪掉的檔案，還原後不會留下；老闆原本就有的照樣還原', async t => {
+  const { src, dir, put, get } = setup(t), { base } = await snap.begin(src, dir); put('t/keep.txt', '員工1'); put('t/drop.txt', '員工1'); snap.shell(dir); const mark = await snap.seal(src, dir);
+  for (const f of ['t/keep.txt', 't/drop.txt', 'a.txt']) snap.touch(src, dir, f, base, mark); const was = get('a.txt'); put('t/keep.txt', '員工2'); put('a.txt', '員工'); fs.rmSync(path.join(src, 't/drop.txt')); const end = await snap.seal(src, dir);
+  await snap.restore(src, dir, base, end); assert.deepEqual([get('t/keep.txt'), get('t/drop.txt'), get('a.txt')], [null, null, was]);
 });

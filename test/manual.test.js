@@ -1,5 +1,5 @@
 // 說明文件不能和程式對不上：按鈕改名、檔案搬走、換模型、加測試 port 時，這裡會提醒
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), path = require('path');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..'), read = f => fs.readFileSync(path.join(root, f), 'utf8'), DOCS = ['README.md', 'docs/manual.md', 'CLAUDE.md'], all = (s, re) => [...s.matchAll(re)].map(m => m[1]);
 const ui = ['public/index.html', 'public/app.js', 'server.js', 'desktop/Program.cs'].map(read).join('\n').replace(/^\s*\/\/.*$|\s\/\/ .*$/gm, ''); // 註解裡有不算
 test('文件叫老闆按的按鈕，畫面上真的有', () => { let n = 0; for (const f of DOCS.slice(0, 2)) for (const x of all(read(f), /(?:按|選|到|在|點)「([^」]+)」/g)) { n++; assert.ok(ui.includes(x), `${f}：「${x}」`); } assert.ok(n > 15, '抓到的按鈕太少，檢查可能失效：' + n); });
@@ -16,3 +16,4 @@ test('員工在做什麼要說對：真的跑測試才說在跑測試', () => {
   for (const c of ['npm test', 'npm run test', 'node --test', 'python -m pytest -q', './gradlew.bat clean test', 'dotnet test']) assert.equal(say(c), '在跑測試', c);
   for (const c of ['rm test/a.js', 'cat test.txt', 'git diff test']) assert.equal(say(c), '在執行指令', c); assert.equal(say('npm run build', '確認能不能編譯'), '確認能不能編譯');
 });
+test('測試都用嚴格比對：一般的 deepEqual 會把「有內容」和 null 當成一樣', () => { for (const f of fs.readdirSync(__dirname).filter(f => f.endsWith('.js'))) assert.doesNotMatch(read('test/' + f), new RegExp("require\\(['\"](node:)?assert['\"]\\)"), f); });

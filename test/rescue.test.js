@@ -1,5 +1,5 @@
 // 備份與還原遇到 Windows 上真的會發生的怪事：保留檔名、包在裡面的另一個 Git、檔案被別的程式開著
-const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), { execFileSync, spawn } = require('child_process'), snap = require('../lib/snap');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), { execFileSync, spawn } = require('child_process'), snap = require('../lib/snap');
 function setup(t) {
   const top = fs.mkdtempSync(path.join(os.tmpdir(), 'office-rescue-')), src = path.join(top, 'p'), dir = path.join(top, 'b'); t.after(() => fs.rmSync(top, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }));
   const at = f => path.join(src, f), put = (f, s) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), s); }, get = f => { try { return fs.readFileSync(at(f), 'utf8'); } catch { return null; } };
