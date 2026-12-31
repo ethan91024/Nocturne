@@ -33,6 +33,12 @@ test('別版改了 .gitignore 讓老闆的檔案露出來：換回去、換過�
   let r = await snap.undo(src, dir, v0, v1, v1); assert.deepEqual(all(), ['老闆', '老闆', null, 'docs/\nbuild/\n']); const c = await snap.compare(src, dir, base, r.end); assert.deepEqual([c.moved, c.loose], [[], []]);
   put('docs/k.md', '老闆又改'); r = await snap.undo(src, dir, v1, v0, r.end); assert.deepEqual(all(), ['老闆又改', '老闆', '員工', 'x/\n']); await snap.restore(src, dir, base, r.end); assert.deepEqual(all(), ['老闆又改', '老闆', null, 'docs/\nbuild/\n']);
 });
+test('換檔案：檔案和資料夾同名也換得過去；分不清的檔案留在每一版，但還原收得回來', async t => {
+  const { src, dir, put, get } = setup(t); put('b.txt', '開工前沒提交'); const { base } = await snap.begin(src, dir); put('page', '檔案'); const v0 = await snap.seal(src, dir); fs.rmSync(path.join(src, 'page')); put('page/x.txt', 'x'); put('b.txt', '指令改的'); const v1 = await snap.seal(src, dir), r = await snap.adopt(src, dir, base, v0, { moved: ['b.txt'], loose: [], both: [], cur: v1 }, [v0], false); assert.equal(r.base, base);
+  let u = await snap.undo(src, dir, r.also[0], v1, v1); assert.deepEqual([u.clash, get('page'), get('b.txt')], [[], '檔案', '指令改的']); u = await snap.undo(src, dir, v1, r.also[0], u.end); assert.deepEqual([u.clash, get('page/x.txt')], [[], 'x']);
+  put('page/老闆.txt', '老闆'); u = await snap.undo(src, dir, r.also[0], v1, u.end); assert.deepEqual([u.clash, get('page/x.txt'), get('page/老闆.txt')], [['page'], 'x', '老闆'], '資料夾裡有老闆的東西就整個不動');
+  const [p] = await snap.pin(src, dir, v1, ['b.txt'], [v0]); assert.deepEqual([...(await snap.list(src, dir, v0, p)).keys()], ['b.txt']); await snap.restore(src, dir, base, v1); assert.equal(get('b.txt'), '開工前沒提交'); assert.equal(fs.readFileSync(path.join(dir, 'replaced/b.txt'), 'utf8'), '指令改的');
+});
 test('老闆中途改了圖片也接得下去；做到一半那一步不會算進老闆的修改', async t => {
   const { src, dir, put, get } = setup(t); put('p.png', Buffer.from([0, 1])); const { base } = await snap.begin(src, dir), s0 = await snap.seal(src, dir); put('p.png', Buffer.from([0, 2])); put('add.txt', '員工'); const mark = await snap.seal(src, dir); put('p.png', Buffer.from([0, 3])); put('中文.txt', '老闆');
   const r = await snap.adopt(src, dir, base, mark, await snap.compare(src, dir, base, mark), [s0]); assert.deepEqual(r.mixed, ['p.png']); const to = await snap.seal(src, dir); assert.deepEqual([...(await snap.list(src, dir, r.also[0], to)).keys()], ['add.txt']);
