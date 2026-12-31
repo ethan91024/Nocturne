@@ -4,6 +4,7 @@ const snap = require('../lib/snap'), { failure, sweep, MARK } = require('../lib/
 const CSC = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe';
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const till = async (f, why) => { for (let i = 0; i < 900; i++) { if (f()) return; await wait(50); } throw new Error('等不到：' + why); }; // 等不到一定要報錯。默默往下走的話，要測的情況根本沒發生，測試還是會過
 
 function repo(src) {
   fs.mkdirSync(src, { recursive: true }); const g = (...a) => execFileSync('git', a, { cwd: src, stdio: 'pipe' }).toString().trim(), put = (f, s) => { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), s); }, get = f => { try { return fs.readFileSync(path.join(src, f), 'utf8'); } catch { return null; } };
@@ -92,7 +93,7 @@ async function office(t, PORT, env) {
   const crash = async () => { const end = new Promise(r => srv.once('exit', r)); srv.kill('SIGKILL'); await end; };
   t.after(async () => { if (srv && srv.exitCode === null && !srv.signalCode) { const end = new Promise(r => srv.once('exit', r)); srv.stdin.end(); await end; } await wait(300); fs.rmSync(top, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
   const see = async id => (await call('/api/events')).tasks.find(x => x.id === id), until = async (id, f) => { for (let i = 0; i < 900; i++) { const x = await see(id); /* 電腦忙時開工會很慢，等久一點 */ if (f(x)) return x; await wait(80); } throw new Error('等太久：' + JSON.stringify(await see(id))); }, act = (n, b) => call('/api/' + n, b, T); // 不要自動重試，老闆按一次就要成功
-  return { data, top, how, prompts, open, crash, see, until, act, call, g, put, get, pid: async () => { for (let i = 0; i < 600; i++) { try { return +fs.readFileSync(path.join(top, 'pid.txt'), 'utf8'); } catch { await wait(100); } } } };
+  return { data, top, how, prompts, open, crash, see, until, act, call, g, put, get, pid: async () => { let n; await till(() => { try { return n = +fs.readFileSync(path.join(top, 'pid.txt'), 'utf8'); } catch {} }, '員工開始寫檔'); return n; } };
 }
 describe('整個流程', { concurrency: true, skip: !fs.existsSync(CSC) }, () => {
 test('額度用完接著做；退回前老闆改了同一個檔案', async t => {
@@ -181,21 +182,21 @@ test('老闆剛好在員工停手時改了同一個檔案：分不開，但一�
   assert.equal(get('new.txt'), '員工\n老闆\n'); assert.ok(x.files.some(f => f.f === 'new.txt') || x.warnings.some(w => /分不清是誰改的.*new\.txt/.test(w)), JSON.stringify(x.warnings)); await act('restore', { id: 'aaaaaaa1' }); assert.equal(get('new.txt'), '員工\n老闆\n'); assert.match((await call('/api/events')).chat.at(-1).text, /我(也)?沒動：.*new\.txt/);
 });
 test('員工改完檔案、還在寫回報的時候，老闆改的算老闆的，還原不會收回', async t => {
-  const { how, open, until, act, call, get, put, top } = await office(t, 4916); how('report'); await open(); await act('resume', { id: 'aaaaaaa1' }); for (let i = 0; i < 900 && !fs.existsSync(path.join(top, 'at-report')); i++) await wait(50);
+  const { how, open, until, act, call, get, put, top } = await office(t, 4916); how('report'); await open(); await act('resume', { id: 'aaaaaaa1' }); await till(() => fs.existsSync(path.join(top, 'at-report')), 'at-report');
   await wait(300); put('new.txt', '員工\n老闆\n'); put('b.txt', '老闆\n'); put('docs/w.md', '老闆的筆記'); await wait(4000); fs.writeFileSync(path.join(top, 'go-report'), ''); // 等的時候會記錄好幾次進度，不能把老闆的一起收進去
   const x = await until('aaaaaaa1', x => x.stage === 'delivery' || x.clash); assert.equal(x.clash, undefined, JSON.stringify(x.clash)); assert.ok(!x.files.some(f => f.f === 'b.txt'), '老闆改的不能算成員工的'); assert.ok(x.files.some(f => f.f === 'a.txt'), '員工改的還是要算');
   await act('restore', { id: 'aaaaaaa1' }); assert.deepEqual([get('new.txt'), get('b.txt'), get('docs/w.md')], ['員工\n老闆\n', '老闆\n', '老闆的筆記']); assert.equal(get('a.txt'), lines([])); assert.match((await call('/api/events')).chat.at(-1).text, /我(也)?沒動：.*new\.txt/);
 });
 test('員工做到一半停一下，老闆改了別的檔案，員工接著寫：老闆的留著；改到同一個檔案就停下來問', async t => {
   const { how, open, until, act, get, put, top } = await office(t, 4917, { OFFICE_LAG: 1500 }), id = 'aaaaaaa1', at = path.join(top, 'at-report'), go = path.join(top, 'go-report'); how('again'); await open(); await act('resume', { id });
-  const pause = async () => { for (let i = 0; i < 900 && !fs.existsSync(at); i++) await wait(50); await wait(300); }; await pause(); put('b.txt', '老闆\n'); put('docs/w.md', '老闆的筆記'); fs.writeFileSync(go, '');
+  const pause = async () => { await till(() => fs.existsSync(at), at); await wait(300); }; await pause(); put('b.txt', '老闆\n'); put('docs/w.md', '老闆的筆記'); fs.writeFileSync(go, '');
   let x = await until(id, x => x.stage === 'delivery' || x.paused || x.clash); assert.equal(x.stage, 'delivery', x.note + JSON.stringify(x.clash)); assert.deepEqual(x.files.map(f => f.f).sort(), ['a.txt', 'log.txt', 'new.txt']); assert.match(get('a.txt'), /員工[^]*又改/);
   fs.rmSync(at); fs.rmSync(go); await act('reject', { id, text: '再改' }); await pause(); put('a.txt', get('a.txt').replace('8\n', '老闆\n')); fs.writeFileSync(go, ''); x = await until(id, x => x.clash || x.stage === 'delivery'); assert.deepEqual(x.clash?.files, ['a.txt']); assert.match(get('a.txt'), /老闆/);
   fs.rmSync(at); await act('resume', { id, keep: true }); x = await until(id, x => x.stage === 'delivery'); await act('restore', { id }); assert.equal(get('a.txt'), lines([8, '老闆'])); assert.deepEqual([get('b.txt'), get('docs/w.md'), get('new.txt'), get('log.txt')], ['老闆\n', '老闆的筆記', null, null]);
 });
 test('員工跑過指令：沒進 Git 的檔案撞到不打斷，算老闆的並提醒；寫回報時老闆刪掉、新增的都算老闆的', async t => {
   const { how, open, until, act, see, get, put, top, data } = await office(t, 4918), id = 'aaaaaaa1', at = f => path.join(top, f); put('docs/k.md', '原本'); how('shell'); await open(); await act('resume', { id });
-  const noted = () => { try { return JSON.parse(fs.readFileSync(path.join(data, 'state.json'), 'utf8')).tasks.some(t => t.hot === false && !t.paused && t.stage === 'work'); } catch {} }, pause = async f => { for (let i = 0; i < 900 && !fs.existsSync(at(f)); i++) await wait(50); for (let i = 0; i < 900 && !noted(); i++) await wait(50); }; // 跑過指令時，停手後還沒記好的那一下，刪掉的檔案分不出是誰刪的，所以等記好
+  const noted = () => { try { return JSON.parse(fs.readFileSync(path.join(data, 'state.json'), 'utf8')).tasks.some(t => t.hot === false && !t.paused && t.stage === 'work'); } catch {} }, pause = async f => { await till(() => fs.existsSync(at(f)), f); await till(noted, '停手後記好'); }; // 跑過指令時，停手後還沒記好的那一下，刪掉的檔案分不出是誰刪的，所以等記好
   await pause('at-report'); put('docs/k.md', '老闆'); fs.writeFileSync(at('go-report'), ''); fs.writeFileSync(at('go-end'), ''); let x = await until(id, x => x.stage === 'delivery' || x.clash); assert.equal(x.clash, undefined, JSON.stringify(x.clash)); assert.deepEqual(x.mixed, ['docs/k.md']); await act('restore', { id }); assert.equal(get('docs/k.md'), '老闆');
   for (const f of ['at-report', 'at-end', 'go-end']) fs.rmSync(at(f), { force: true }); await act('resume', { id: 'aaaaaaa2' }); await pause('at-end'); fs.rmSync(path.join(top, 'src', 'b.txt')); put('mine.txt', '老闆\n'); await wait(1200); fs.writeFileSync(at('go-end'), '');
   x = await until('aaaaaaa2', x => x.stage === 'delivery'); assert.ok(!x.files.some(f => ['b.txt', 'mine.txt'].includes(f.f)), JSON.stringify(x.files)); assert.ok(!x.mixed?.length, JSON.stringify(x.mixed)); await act('restore', { id: 'aaaaaaa2' }); assert.deepEqual([get('b.txt'), get('mine.txt')], [null, '老闆\n']);
@@ -204,7 +205,7 @@ test('前面的任務在做時，排隊的任務暫停後可以馬上繼續；�
   const { how, open, see, until, call, act, pid, top, g } = await office(t, 4919, { OFFICE_LAG: 400 }), a = { id: 'aaaaaaa1' }, b = { id: 'aaaaaaa2' }; how('hang'); await open(); await act('resume', a); await pid();
   await act('resume', b); await act('pause', b); assert.equal(await act('resume', b), '{"ok":true}', '前面那件在做，跟這件無關'); let x = await see(b.id); assert.deepEqual([x.paused, x.stage, x.note], [false, 'queued', '']);
   how('ok'); await act('pause', a); assert.equal(await act('resume', a), '{"ok":true}', '不能叫老闆再按一次'); await until(a.id, x => x.stage === 'delivery' || x.paused); assert.equal((await see(a.id)).stage, 'delivery');
-  how('slow'); fs.rmSync(path.join(top, 'pid.txt'), { force: true }); await act('reject', { id: a.id, text: '再改' }); await pid(); await wait(1500); await act('pause', a); const twice = [act('resume', a), wait(30).then(() => act('resume', a))]; await until(a.id, x => !x.paused); await wait(300); await act('pause', a); await Promise.all(twice); await wait(1500); assert.equal((await see(a.id)).paused, true, '連按兩次繼續，不能蓋掉後來按的暫停');
+  how('hang'); fs.rmSync(path.join(top, 'pid.txt'), { force: true }); await act('reject', { id: a.id, text: '再改' }); await pid(); await wait(1500); await act('pause', a); const twice = [0, 20, 40, 60, 80].map(ms => wait(ms).then(() => act('resume', a))); await until(a.id, x => !x.paused); await wait(300); await act('pause', a); await Promise.all(twice); await wait(1500); assert.equal((await see(a.id)).paused, true, '連按兩次繼續，不能蓋掉後來按的暫停');
   const two = path.join(top, 'two'); g('clone', '-q', '.', two); const r = await Promise.all([1, 2].map(() => act('addProject', { path: two }))); // 連點兩下「加入」
   assert.equal(r.filter(x => x === '{"ok":true}').length, 1, r.join()); assert.equal((await call('/api/events')).projects.filter(p => p.path.endsWith('two')).length, 1);
 });
