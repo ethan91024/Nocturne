@@ -15,12 +15,13 @@ const Desk = (() => {
     R('#141a29', 8, 25, 9, 4); R('#141a29', 18, 23, 7, 6); R('#141a29', 26, 26, 10, 3); R('#ffd873', 20, 25, 1, 1); R('#ffd873', 11, 27, 1, 1); R('#8a5a3a', 21, 8, 2, 21); R('#a86c42', 5, 31, 34, 2);
     // 燈：在忙才亮
     const lx = 104; if (busy) { g.globalAlpha = .13; for (let i = 0; i < 5; i++) R('#ffe08a', lx - 8 - i * 3, 24 + i * 4, 18 + i * 6, 4); g.globalAlpha = 1; }
-    // Iris
-    actor(g, 'eyeball', 'iris', 0, 49, busy && !still.matches ? -5 - Math.round(.5 + .5 * Math.sin(now() * 5)) : -5);
+    // Iris，或正在單獨說話的員工
+    actor(g, v.who || 'eyeball', 'iris:' + (v.who || 'eyeball'), 0, 49, busy && !still.matches ? -5 - Math.round(.5 + .5 * Math.sin(now() * 5)) : -5);
     // 桌
     R('#2b1d1a', 41, 40, 78, 14); R('#c98a55', 42, 41, 76, 3); R('#a86c42', 42, 44, 76, 2); R('#7d4e31', 44, 46, 72, 8); R('#6f4630', 44, 46, 72, 1); R('#8f5b39', 48, 49, 18, 5); R('#e2b04a', 56, 51, 3, 1); R('#8f5b39', 94, 49, 18, 5); R('#e2b04a', 102, 51, 3, 1);
     R('#2b1d1a', lx - 3, 39, 8, 2); R('#6c7689', lx, 28, 2, 11); R(busy ? '#ffd873' : '#4f7a68', lx - 5, 22, 12, 6); R(busy ? '#fff1c4' : '#5f8f7a', lx - 3, 20, 8, 2); if (busy) R('#fff1c4', lx - 4, 28, 10, 1);
     for (let i = 0; i < Math.min(pile, 6); i++) { R('#b9ae98', 45 + i % 2, 39 - i * 2, 12, 2); R('#fbf8ef', 45 + i % 2, 38 - i * 2, 12, 1); }
+    if (v.who && v.who !== 'eyeball') return; // 名牌是 Iris 的，別人坐這裡時不放
     R('#2b1d1a', 69, 44, 24, 10); R('#e2b04a', 70, 45, 22, 8); g.fillStyle = '#3a2618'; const L = ['111 110 111 011', ' 1  1 1  1  1  ', ' 1  110  1   1 ', ' 1  1 1  1    1', '111 1 1 111 110']; L.forEach((r, y) => [...r].forEach((c, x) => c === '1' && g.fillRect(73 + x, 46 + y, 1, 1)));
     },
     decide(g, R, W) { wall(R, W, '#5a2f35', '#65363c', '#7b464b'); wood(R, W); const n = Math.min(v.pile, 9);

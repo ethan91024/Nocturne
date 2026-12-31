@@ -63,7 +63,7 @@ git config user.useConfigOnly true
 
 - `public/` 改完重新整理畫面就生效；`server.js`、`lib/`、`hook.js` 要重開程式；`desktop/Program.cs` 要執行 `desktop/build.ps1` 重新產生 exe。
 - 開發時另開一份，不要碰使用者的資料：設 `OFFICE_WEB_PORT`（例如 4880）和 `OFFICE_DATA`（暫存資料夾）再執行 `node server.js`。
-- 測試固定使用 port 4881 到 4883、4889 到 4921，`tools/look.js` 使用 4884 到 4888，不要同時佔用。
+- 測試固定使用 port 4881 到 4883、4889 到 4922，`tools/look.js` 使用 4884 到 4888，不要同時佔用。
 - 使用者可能正開著程式，而且 `public/` 會即時讀取。大改請在另外的 worktree 做，測過再合併。
 - 每次大改存一版，換掉整套畫面前先加標籤當退回點。
 - 全部測試同時跑會把 CPU 吃滿，慢的電腦可能會等太久而失敗。這時改用 `node --test --test-concurrency=4`，或單獨重跑那一個再判斷。
